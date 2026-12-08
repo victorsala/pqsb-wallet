@@ -13,8 +13,9 @@ those vaults: not one ordinary address, not even for change. Regtest and signet 
 
 - **Vaults from 12 words.** Thousands of PQSB locks (`p2wsh-tags`, level 80) come from one BIP39 phrase, by a
   derivation of its own (`pqsb-wallet/v1`, frozen with test vectors: [docs/DERIVATION.md](docs/DERIVATION.md)).
-- **Read from the chain.** Balances, history and the wallet's own spends are rebuilt from a Bitcoin Core node with
-  block filters. The words are all a restore needs.
+- **Read from the chain, with nothing to download.** Balances, history and the wallet's own spends are rebuilt from
+  an Esplora server (mempool.space by default on signet) or from your own Bitcoin Core node. The words are all a
+  restore needs.
 - **One spend per vault.** A PQSB vault can be signed once: a spend pays one or more addresses, and the change goes to
   a new vault. The wallet records a spend before it shows it, and refuses to sign a vault twice.
 - **Checked before it is kept.** Each spend goes through PQSB's script model, Bitcoin Core's consensus library and the
@@ -40,9 +41,10 @@ docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint url
 The last command prints the page's address with its token: open it in a browser on the same machine. The token is
 the key to the page, so keep it to yourself. The page listens on `127.0.0.1:8771` only.
 
-The compose file runs two containers from one image: a pruned signet node (about 7 GB once synced, which takes some
-hours; the page says so meanwhile) and the wallet. Signet coins are free: ask a signet faucet for some and pay them to
-the address the page gives you.
+It reads the chain from mempool.space's Esplora server, so it works at once, with nothing to download (see [Where it
+reads the chain](#where-it-reads-the-chain)). Signet coins are free: ask a signet faucet for some and pay them to the
+address the page gives you. To read from a signet node of your own in a container instead, add
+`-f docker/compose.node.yaml` to each command (the node takes some hours and about 7 GB to sync).
 
 Other commands: `docker compose -f docker/compose.yaml run --rm wallet test` runs the tests against a regtest node of
 their own; `... exec wallet pqsbw-entrypoint scan` (or `receive`, `show N`, ...) runs the command line.
@@ -50,18 +52,32 @@ their own; `... exec wallet pqsbw-entrypoint scan` (or `receive`, `show N`, ...)
 The image builds Espresso's PQSB at a fixed commit, with its CPU solver and verifier, and Bitcoin Core 32.1 checked
 against its published hashes. It does not carry the PQSB files whose licence excludes them (see [NOTICE](NOTICE)).
 
+## Where it reads the chain
+
+Each network reads the chain from one source, picked in Preferences on the page (or in the configuration):
+
+- **An Esplora server**, the default on signet: `https://mempool.space/signet/api`, and Blockstream's
+  (`https://blockstream.info/signet/api`) when that one does not answer. Or any other Esplora server, one you run
+  yourself included (a self-hosted mempool or esplora). Nothing to download, but the server sees the addresses of your
+  vaults and your IP address, and you trust it for what it says is on the chain. It cannot move your coins: the wallet
+  signs on your machine.
+- **Your own Bitcoin Core node**, with `blockfilterindex=1` (it can be pruned): nobody sees anything. Regtest has only
+  this one, since its chain exists on your machine alone.
+
 ## Run it without Docker
 
-You need Python 3.11 or later, Bitcoin Core with `blockfilterindex=1`, and a copy of
-[PQSB](https://github.com/EspressoSystems/PQSB) at commit `3580b12` with its solver (`solver/build.sh`) and its
-verifier (`cargo build --release` in `verifier/`) built. `qrcode` (`pip install qrcode` or `python3-qrcode`) is
-optional and draws the QR codes.
+You need Python 3.11 or later and a copy of [PQSB](https://github.com/EspressoSystems/PQSB) at commit `3580b12` with
+its solver (`solver/build.sh`) and its verifier (`cargo build --release` in `verifier/`) built. Bitcoin Core only for
+regtest, or to read from your own node. `qrcode` (`pip install qrcode` or `python3-qrcode`) is optional and draws the
+QR codes.
 
 ```bash
 export PQSB_APP=/path/to/PQSB/pqai-btc-everything/implementation-app
-tools/signet.sh start                      # a pruned signet node in ~/signet, or use your own (see below)
-python3 -m pqsbw --network signet serve    # prints where the URL with its token is written
+python3 -m pqsbw --network signet serve    # reads mempool.space; prints where the URL with its token is written
 ```
+
+`tools/signet.sh start` runs a pruned signet node of your own in `~/signet`, and `tools/regtest.sh start` a regtest
+one (with a faucet: `python3 -m pqsbw dev fund ADDRESS SATS`).
 
 ### Configuration
 
@@ -71,14 +87,19 @@ names), else a default. The full list is at the top of [pqsbw/config.py](pqsbw/c
 | variable | default | |
 |---|---|---|
 | `PQSBW_NETWORK` | `regtest` | `regtest` or `signet`: the network of the commands, and the one the page opens on |
-| `PQSBW_NETWORKS` | the one of `PQSBW_NETWORK` | the networks the page offers, comma separated, each with its own node |
+| `PQSBW_NETWORKS` | the one of `PQSBW_NETWORK` | the networks the page offers, comma separated, each with its own wallet |
+| `PQSBW_CHAIN` | `esplora` on signet, `bitcoind` on regtest | where it reads the chain |
+| `PQSBW_ESPLORA` | `https://mempool.space/signet/api` on signet | the Esplora server |
 | `PQSBW_DATA` | `~/.local/share/pqsbw` | each network's wallet in a folder of its name |
-| `PQSBW_RPC`, `PQSBW_COOKIE` | `127.0.0.1` on the network's port; `~/<network>/<network>/.cookie`, else `~/.bitcoin/<network>/.cookie` | the node; or `PQSBW_RPC_USER` and `PQSBW_RPC_PASSWORD` |
+| `PQSBW_RPC`, `PQSBW_COOKIE` | `127.0.0.1` on the network's port; `~/<network>/<network>/.cookie`, else `~/.bitcoin/<network>/.cookie` | your node, for `bitcoind`; or `PQSBW_RPC_USER` and `PQSBW_RPC_PASSWORD` |
 | `PQSBW_PORT` | 8770 regtest, 8771 signet (the network the page opens on) | the page's port |
 | `PQSBW_LISTEN` | `127.0.0.1` | the address the page listens on |
 | `PQSBW_HOSTS` | `127.0.0.1:<port>,localhost:<port>` | the host:port the browser writes; others are refused |
 | `PQSBW_LANG` | `en` | `en` or `ca`, until the visitor picks one in Preferences |
 | `PQSB_APP` | `~/src/PQSB/pqai-btc-everything/implementation-app` | Espresso's code |
+
+The environment applies to every network the page offers; settings for one network go in its table of the file.
+What Preferences picks for a network is kept in its wallet folder (`config.json`) and wins over all of these.
 
 The page has no TLS: keep it on localhost or behind a tunnel, never open on a network.
 

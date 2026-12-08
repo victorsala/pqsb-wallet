@@ -2,7 +2,7 @@
 
 Each setting comes from the first of: an environment variable; the file named by PQSBW_CONFIG, or else
 ~/.config/pqsbw/config.toml if there is one; a default for a machine that runs its own node with tools/regtest.sh or
-tools/signet.sh. In the file, the settings of one network go in a table of its name:
+tools/signet.sh (regtest) or reads signet from mempool.space's Esplora server (signet). In the file, the settings of one network go in a table of its name:
 
     data = "/srv/pqsbw"                       # PQSBW_DATA: each network's wallet in a folder of its name
     networks = ["signet", "regtest"]          # PQSBW_NETWORKS, comma separated: the networks the page offers
@@ -11,15 +11,17 @@ tools/signet.sh. In the file, the settings of one network go in a table of its n
     pqsb = "/opt/PQSB/pqai-btc-everything/implementation-app"     # PQSB_APP: Espresso's PQSB code
 
     [signet]
-    rpc = "http://127.0.0.1:38332"            # PQSBW_RPC
+    chain = "esplora"                         # PQSBW_CHAIN: where it reads the chain, esplora or bitcoind (pqsbw/chain.py)
+    esplora = "https://mempool.space/signet/api"    # PQSBW_ESPLORA: the Esplora server (the default on signet)
+    rpc = "http://127.0.0.1:38332"            # PQSBW_RPC, for chain = "bitcoind": your own node
     cookie = "/srv/signet/signet/.cookie"     # PQSBW_COOKIE; or rpc_user and rpc_password (PQSBW_RPC_USER, ..._PASSWORD)
     port = 8771                               # PQSBW_PORT
     hosts = ["127.0.0.1:8771", "localhost:8771"]    # PQSBW_HOSTS, comma separated: host:port as the browser writes it
 
 The page offers the networks of `networks` (by default only the one of --network, or PQSBW_NETWORK), on one port, and
 opens on the one of --network; port and hosts may also go at the top of the file. The environment applies to the
-network the command runs on. A wallet's own folder can hold a config.json with rpc and
-cookie (python3 -m pqsbw init --rpc ... --cookie ...), which wins over all of these for that wallet.
+network the command runs on. A wallet's own folder can hold a config.json with its chain
+settings (written by Preferences on the page, or by init --esplora / --rpc), which win over all of these for it.
 """
 import os
 import tomllib
@@ -28,6 +30,10 @@ NETWORKS = ('regtest', 'signet')             # this version runs on no network w
 LANGS = ('en', 'ca')
 RPC_PORT = {'regtest': 18443, 'signet': 38332}
 PAGE_PORT = {'regtest': 8770, 'signet': 8771}
+CHAINS = ('esplora', 'bitcoind')
+DEFAULT_CHAIN = {'regtest': 'bitcoind', 'signet': 'esplora'}                 # regtest is a chain of this machine only
+DEFAULT_ESPLORA = {'signet': 'https://mempool.space/signet/api'}
+BACKUP_ESPLORA = {'signet': 'https://blockstream.info/signet/api'}     # asked when the default does not answer
 
 
 class ConfigError(Exception):
@@ -84,6 +90,10 @@ class Config:
         if self.lang not in LANGS:
             raise ConfigError(f'lang is {self.lang}: it can be {" or ".join(LANGS)}')
         self.listen = top('PQSBW_LISTEN', 'listen', '127.0.0.1')
+        self.chain = own('PQSBW_CHAIN', 'chain', DEFAULT_CHAIN[network])
+        if self.chain not in CHAINS:
+            raise ConfigError(f'chain is {self.chain}: it can be {" or ".join(CHAINS)}')
+        self.esplora = own('PQSBW_ESPLORA', 'esplora', DEFAULT_ESPLORA.get(network))
         self.rpc = own('PQSBW_RPC', 'rpc', f'http://127.0.0.1:{RPC_PORT[network]}')
         self.rpc_user = own('PQSBW_RPC_USER', 'rpc_user', None)
         self.rpc_password = own('PQSBW_RPC_PASSWORD', 'rpc_password', None)

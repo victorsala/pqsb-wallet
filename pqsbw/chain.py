@@ -1,25 +1,46 @@
-"""Where the wallet reads the chain: Bitcoin Core over RPC, with -blockfilterindex=1 (regtest, signet, or your own
-node; it can be pruned, as long as it keeps the blocks since the wallet was made). An Electrum server could come
-later behind the same calls:
+"""Where the wallet reads the chain, a source of one of two kinds behind the same calls:
+
+    Esplora    an Esplora server's REST API: Blockstream's esplora, mempool.space and the copies people run of it
+               (https://mempool.space/signet/api is the default on signet). Nothing to download; the server sees the
+               addresses of the vaults, and you trust it for what it says is on the chain.
+    Bitcoind   your own Bitcoin Core node over RPC, with -blockfilterindex=1. It can be pruned, as long as it keeps the
+               blocks since the wallet was made. Regtest has only this one.
 
     tip()            the height of the best block
     history(spks, start)  every output that paid one of the scripts from block `start` on, and what spent it
     tx_hex(txid, block)   a transaction as hex (with its block's hash, a node with no -txindex finds it too)
     broadcast(hex)   send a transaction to the network; its txid
-    fee_rate()       the node's estimate in sat/vB, or None
+    fee_rate()       the estimate for 6 blocks in sat/vB, or None
+    first_block()    the first block whose coins the source can still show (a pruned node has thrown older ones away)
+    syncing()        (block, headers) while a node is still catching up, else None
+    describe()       what it is and where, for the page (no password)
+
+connect() makes the source of a wallet: its folder's config.json if that names one (the page's Preferences writes it),
+else the config's (pqsbw/config.py).
 """
 import base64
+import http.client
 import json
+import os
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+
+from .config import BACKUP_ESPLORA, CHAINS, DEFAULT_ESPLORA, Config
 
 SATS = 100_000_000
 
 
 class ChainError(Exception):
     pass
+
+
+class Unreachable(ChainError):
+    """The server did not answer, or is too busy: another one may."""
 
 
 class Bitcoind:
@@ -35,8 +56,10 @@ class Bitcoind:
                     user, password = f.read().strip().split(':', 1)
             except OSError as e:            # a node that has not started yet has written no cookie
                 raise ChainError(f"cannot read the node's cookie {self.cookie} ({e.strerror}): is the node running?") from None
-        else:
+        elif self.userpass:
             user, password = self.userpass
+        else:
+            raise ChainError(f'no way to log in to the node at {public_url(self.url)}: give it a cookie, or a user and password')
         return 'Basic ' + base64.b64encode(f'{user}:{password}'.encode()).decode()
 
     def call(self, method, *params, wallet=None):
@@ -60,6 +83,17 @@ class Bitcoind:
 
     def tip(self):
         return self.call('getblockcount')
+
+    def first_block(self):
+        info = self.call('getblockchaininfo')
+        return info.get('pruneheight', 0) if info.get('pruned') else 0
+
+    def syncing(self):
+        info = self.call('getblockchaininfo')
+        return (info['blocks'], info['headers']) if info.get('initialblockdownload') else None
+
+    def describe(self):
+        return f'Bitcoin Core, {public_url(self.url)}'
 
     def history(self, spks, start=0):
         """{spk: [coin]} for the scripts `spks` (bytes). A coin is a dict: txid, vout, value (sats), height (None in
@@ -134,3 +168,238 @@ class Bitcoind:
         except ChainError:
             return None
         return float(r['feerate']) * SATS / 1000 if r.get('feerate') else None
+
+
+def public_url(url):
+    """url with no user or password in it, to show."""
+    u = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit(u._replace(netloc=u.hostname + (f':{u.port}' if u.port else ''))) if u.hostname else url
+
+
+class Esplora:
+    """An Esplora server: GET /blocks/tip/height, /address/:a/txs (and /txs/chain/:last for the older ones),
+    /tx/:id/hex, /fee-estimates; POST /tx. Each script is read as its address, a few at a time, each thread over a
+    connection it keeps open: a public server is much faster that way, and cuts less often whoever asks it."""
+    PAGE = 25                               # the confirmed transactions of one page of /address/:a/txs/chain
+    WORKERS = 3
+    CUT = (ConnectionResetError, BrokenPipeError, TimeoutError, http.client.IncompleteRead)
+
+    def __init__(self, url, network, timeout=15):
+        self.url, self.network, self.timeout = url.rstrip('/'), network, timeout
+        u = urllib.parse.urlsplit(self.url)
+        if u.scheme not in ('http', 'https') or not u.hostname:
+            raise ChainError(f'the Esplora server is an address that starts with https:// or http://, not {url}')
+        self._kind = http.client.HTTPSConnection if u.scheme == 'https' else http.client.HTTPConnection
+        self._host, self._port, self._base = u.hostname, u.port, u.path.rstrip('/')
+        self._local = threading.local()     # each thread's open connection
+        self._pool = None
+        self._hex = {}                      # txid: hex, which never changes
+
+    def _req(self, path, body=None):
+        head = {'User-Agent': 'pqsb-wallet'} | ({'Content-Type': 'text/plain'} if body is not None else {})
+        slow = 0
+        for attempt in range(4):
+            conn, reused = getattr(self._local, 'conn', None), True
+            if conn is None:
+                conn, reused = self._kind(self._host, self._port, timeout=self.timeout), False
+                self._local.conn = conn
+            try:
+                conn.request('POST' if body is not None else 'GET', self._base + path, body, head)
+                r = conn.getresponse()
+                text = r.read().decode(errors='replace')
+            except (OSError, http.client.HTTPException) as e:
+                conn.close()
+                self._local.conn = None
+                if reused and attempt == 0:     # the server closed a connection kept open: a new one, at once
+                    continue
+                slow += isinstance(e, TimeoutError)
+                if isinstance(e, self.CUT) and attempt < 3 and slow < 2:     # a server that keeps not answering:
+                    time.sleep(1 + 2 * attempt)     # give up soon, so the backup is asked; one cut once: again
+                    continue
+                raise Unreachable(f'cannot reach the Esplora server at {public_url(self.url)}: {e}') from None
+            if r.status == 200:
+                return text
+            if r.status in (429, 502, 503, 504) and attempt < 3:      # busy: wait a little and ask again
+                time.sleep(1 + 2 * attempt)
+                continue
+            raise (Unreachable if r.status in (429, 502, 503, 504) else ChainError)(
+                f'{public_url(self.url)}{path.split("?")[0]}: HTTP {r.status} {text.strip()[:300]}')
+
+    def _workers(self):
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(self.WORKERS, thread_name_prefix='esplora')
+        return self._pool
+
+    def _ask(self, path, body=None):
+        """_req on one of the pool's threads, whose connections stay open (the threads of the page come and go)."""
+        return self._workers().submit(self._req, path, body).result()
+
+    def _json(self, path, here=False):
+        """here: on this thread (one of the pool's)."""
+        text = self._req(path) if here else self._ask(path)
+        try:
+            return json.loads(text)
+        except ValueError:
+            raise ChainError(f'{public_url(self.url)}{path}: not the answer of an Esplora server') from None
+
+    def tip(self):
+        text = self._ask('/blocks/tip/height')
+        if not text.isdigit():
+            raise ChainError(f'{public_url(self.url)}: not an Esplora server (its /blocks/tip/height is not a number)')
+        return int(text)
+
+    def first_block(self):
+        return 0
+
+    def syncing(self):
+        return None
+
+    def describe(self):
+        return f'Esplora, {public_url(self.url)}'
+
+    def _address(self, spk):
+        from qsb2.tx import segwit_address
+        if len(spk) < 4 or not (spk[0] == 0 or 0x51 <= spk[0] <= 0x60) or spk[1] != len(spk) - 2:
+            raise ChainError(f'not a segwit script: {spk.hex()}')
+        return segwit_address(self.network, spk[0] - 0x50 if spk[0] else 0, spk[2:])
+
+    def _txs(self, addr):
+        """Every transaction that pays or spends from addr: the mempool's and the first page of the chain's, then
+        the chain's older pages."""
+        txs = self._json(f'/address/{addr}/txs', here=True)
+        page = [t for t in txs if t.get('status', {}).get('confirmed')]
+        while len(page) >= self.PAGE:
+            page = self._json(f'/address/{addr}/txs/chain/{page[-1]["txid"]}', here=True)
+            txs += page
+        return txs
+
+    def history(self, spks, start=0):
+        want = {bytes(s).hex(): bytes(s) for s in spks}
+        out = {s: [] for s in want.values()}
+        if not want:
+            return out
+        addrs = [self._address(s) for s in want.values()]
+        for _ in range(5):                  # a block that comes in while reading: read again
+            tip = self.tip()
+            got = {}
+            for txs in self._workers().map(self._txs, addrs):
+                got.update((t['txid'], t) for t in txs)
+            if self.tip() == tip:
+                break
+        seen = int(time.time())             # a transaction in the mempool: when this wallet saw it
+        rows = []
+        for tx in got.values():
+            st = tx.get('status', {})
+            height = st.get('block_height') if st.get('confirmed') else None
+            if height is not None and height < start:
+                continue
+            rows.append((tx, height, st.get('block_hash') if height is not None else None,
+                         st.get('block_time') if height is not None else seen))
+        rows.sort(key=lambda t: float('inf') if t[1] is None else t[1])
+        coins = {}
+        for tx, height, block, when in rows:                    # the outputs first, then what spends them
+            for n, o in enumerate(tx['vout']):
+                if o['scriptpubkey'] in want:
+                    coin = dict(txid=tx['txid'], vout=n, value=int(o['value']), height=height, block=block, time=when,
+                                spent_by=None, spent_height=None, spent_time=None)
+                    coins[(tx['txid'], n)] = coin
+                    out[want[o['scriptpubkey']]].append(coin)
+        for tx, height, _, when in rows:
+            for i in tx['vin']:
+                coin = coins.get((i.get('txid'), i.get('vout')))
+                if coin:
+                    coin['spent_by'], coin['spent_height'], coin['spent_time'] = tx['txid'], height, when
+                    coin['spent_tx'] = dict(hex=self.tx_hex(tx['txid']), vsize=(tx['weight'] + 3) // 4, outputs=[
+                        (int(o['value']), o['scriptpubkey'], o.get('scriptpubkey_address')) for o in tx['vout']])
+        return out
+
+    def tx_hex(self, txid, block=None):
+        if txid not in self._hex:
+            self._hex[txid] = self._ask(f'/tx/{txid}/hex').strip()
+        return self._hex[txid]
+
+    def broadcast(self, raw):
+        return self._ask('/tx', raw.encode()).strip()
+
+    def fee_rate(self):
+        try:
+            est = self._json('/fee-estimates')
+        except ChainError:
+            return None
+        near = [k for k in est if k.isdigit() and int(k) >= 6]
+        return float(est[min(near, key=int)]) if near else None
+
+
+
+class Failover:
+    """The default Esplora server and its backup: each call goes to the first, and to the backup when the first does
+    not answer, so one company's bad evening does not leave the wallet blind. Only for the default: a server someone
+    chose is never swapped for another."""
+    def __init__(self, first, backup):
+        self.first, self.backup = first, backup
+
+    def _try(self, name, *args):
+        try:
+            return getattr(self.first, name)(*args)
+        except Unreachable as first:
+            try:
+                return getattr(self.backup, name)(*args)
+            except Unreachable:
+                raise first from None
+
+    def tip(self): return self._try('tip')
+    def history(self, spks, start=0): return self._try('history', spks, start)
+    def tx_hex(self, txid, block=None): return self._try('tx_hex', txid, block)
+    def broadcast(self, raw): return self._try('broadcast', raw)
+    def fee_rate(self): return self._try('fee_rate')
+    def first_block(self): return 0
+    def syncing(self): return None
+
+    def describe(self):
+        return f'{self.first.describe()} ({public_url(self.backup.url)} when it does not answer)'
+
+
+def source(network, chain, esplora=None, rpc=None, cookie=None, rpc_user=None, rpc_password=None):
+    """A chain source from its settings: chain is esplora (with its url) or bitcoind (with rpc, and a cookie or a user
+    and password). The network's default Esplora server comes with its backup."""
+    if chain == 'esplora':
+        if not esplora:
+            raise ChainError(f'{network}: no Esplora server named (esplora = "https://...")')
+        if esplora.rstrip('/') == DEFAULT_ESPLORA.get(network) and BACKUP_ESPLORA.get(network):
+            return Failover(Esplora(esplora, network), Esplora(BACKUP_ESPLORA[network], network))
+        return Esplora(esplora, network)
+    if chain == 'bitcoind':
+        return Bitcoind(rpc, cookie=None if rpc_user else cookie, user=rpc_user, password=rpc_password)
+    raise ChainError(f'{network}: chain is {chain}: it can be {" or ".join(CHAINS)}')
+
+
+def own_settings(datadir):
+    """The chain settings of the wallet's folder (config.json), or {}. One written by init --rpc names no chain: it is
+    a node's."""
+    path = os.path.join(datadir, 'config.json')
+    try:
+        own = json.load(open(path))
+    except FileNotFoundError:
+        return {}
+    if 'chain' not in own and ('rpc' in own or 'cookie' in own):
+        own['chain'] = 'bitcoind'
+    return own
+
+
+def default_source(network):
+    """The source of pqsbw/config.py for the network, whatever a wallet's folder says."""
+    c = Config(network)
+    return source(network, c.chain, esplora=c.esplora, rpc=c.rpc, cookie=c.cookie, rpc_user=c.rpc_user,
+                  rpc_password=c.rpc_password)
+
+
+def connect(network, datadir, fallback=None):
+    """The chain source of the wallet in datadir: its config.json's if it names one, else `fallback` if given (a
+    source already made), else the config's."""
+    c, own = Config(network), own_settings(datadir)
+    if not own.get('chain'):
+        return fallback if fallback is not None else default_source(network)
+    keys = ('esplora', 'rpc', 'cookie', 'rpc_user', 'rpc_password')
+    if own.get('chain') and own['chain'] != c.chain:        # another kind than the config's: only its own settings
+        return source(network, own['chain'], **{k: own.get(k) for k in keys})
+    return source(network, own.get('chain') or c.chain, **{k: own.get(k, getattr(c, k)) for k in keys})

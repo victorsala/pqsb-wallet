@@ -1,40 +1,29 @@
-# pqsb-wallet on signet: a pruned signet node and the wallet's page, at http://127.0.0.1:8771 on this machine only.
+# pqsb-wallet on signet, at http://127.0.0.1:8771 on this machine only. It reads the chain from mempool.space's Esplora
+# server (Blockstream's when that one does not answer): nothing to download. Preferences, on the page, can point it at
+# another server or at a node of your own.
 #     docker compose -f docker/compose.yaml up -d --build
 #     docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint url     # the address to open, with its token
-# The node needs some hours and about 7 GB to catch up with signet; the page says so meanwhile.
+# With your own signet node, in a container too: add -f docker/compose.node.yaml (it takes hours and ~7 GB to sync).
 name: pqsb-wallet
 
 services:
-  signet:
-    image: pqsb-wallet:0.5.0
+  wallet:
+    image: pqsb-wallet:0.6.0
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    command: ["bitcoind"]
-    volumes:
-      - signet:/bitcoin
-    restart: unless-stopped
-    stop_grace_period: 2m
-
-  wallet:
-    image: pqsb-wallet:0.5.0
     command: ["serve"]
-    depends_on: [signet]
     environment:
       PQSBW_NETWORK: signet
-      PQSBW_NETWORKS: signet                         # the networks the page offers: this compose runs a signet node only
-      PQSBW_RPC: http://signet:38332
-      PQSBW_COOKIE: /bitcoin/signet/.cookie
+      PQSBW_NETWORKS: signet                         # the networks the page offers (regtest needs a node of its own)
       PQSBW_PORT: "8771"
       PQSBW_HOSTS: "127.0.0.1:8771,localhost:8771"   # as the browser writes it: change both if you change the port
       PQSBW_LANG: en                                 # or ca
     volumes:
-      - signet:/bitcoin:ro
       - wallet:/data
     ports:
       - "127.0.0.1:8771:8771"
     restart: unless-stopped
 
 volumes:
-  signet:
   wallet:

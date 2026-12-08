@@ -1,14 +1,15 @@
 """The whole wallet against the regtest node of tools/regtest.sh: python3 -m tests.test_regtest
 
 New 12 words in a temporary folder each run: receive, balances, the errors before signing, a spend with change, a spend
-of all, the one-spend rule, a vault paid twice, a vault paid after its spend, and a restore from the words alone."""
+of all, the one-spend rule, a vault paid twice, a vault paid after its spend, a restore from the words alone, and the
+same wallet read from an Esplora server (tests/esplora_fake.py) instead of the node."""
 import json
 import os
 import shutil
 import tempfile
 
 from pqsbw import bip39
-from pqsbw.chain import Bitcoind, ChainError
+from pqsbw.chain import Bitcoind, ChainError, Esplora, Failover
 from pqsbw.wallet import Wallet, WalletError
 from qsb2 import p2wsh_tags
 
@@ -190,6 +191,52 @@ def main():
         assert got[n] == 'elsewhere' and b.record(n) is None, (got, n)
         assert sb2['total'] == w.scan()['total'] and r3['change'] == 0
         print('spends from another copy after the import: ok')
+
+        # the same wallet read from an Esplora server: the same coins, spends and totals as from the node, a mempool
+        # payment included; a spend signed and sent through it. The server answers in pages of 2 and is busy at first.
+        from tests.esplora_fake import FakeEsplora
+        fake = FakeEsplora(node, page=2, busy=1)
+        try:
+            ex = Esplora(fake.url, 'regtest')
+            ex.PAGE = 2
+            m, am = w.receive()
+            fund(am, 6_000)                                 # in the mempool
+            spks = [w.spk(i) for i in range(m + 3)]
+
+            def norm(h):
+                return {s.hex(): sorted((c['txid'], c['vout'], c['value'], c['height'], c['block'],
+                                         c['time'] if c['height'] is not None else None, c['spent_by'],
+                                         c['spent_height'], c['spent_time'] if c['spent_height'] is not None else None,
+                                         c.get('spent_tx')) for c in coins) for s, coins in h.items()}
+            assert norm(ex.history(spks, w.birth)) == norm(node.history(spks, w.birth))
+            assert sum(len(t) > 2 for t in [fake.address_txs(ex._address(s))[1] for s in spks]) >= 1   # one took 2 pages
+            we = Wallet(os.path.join(tmp, 'a'), ex)
+            se, sn = we.scan(), w.scan()
+            assert se['total'] == sn['total'] and [(v['index'], v['status'], v['balance']) for v in se['vaults']] == \
+                [(v['index'], v['status'], v['balance']) for v in sn['vaults']], (se['total'], sn['total'])
+            assert ex.fee_rate() == 2.0 and ex.first_block() == 0 and ex.syncing() is None
+            assert ex.tx_hex(r['txid']) == node.tx_hex(r['txid'], fake.where.get(r['txid']))
+            mine()
+            k = next(v['index'] for v in we.scan()['vaults'] if v['status'] == 'protected')
+            rk = we.spend(k, [(to, 2_000)])
+            assert we.broadcast(k) == rk['txid']
+            mine()
+            assert {v['index']: v['status'] for v in w.scan()['vaults']}[k] == 'spent'
+            try:
+                Esplora('http://127.0.0.1:9', 'regtest').tip()
+                raise AssertionError('read a server that is not there')
+            except ChainError as x:
+                assert 'cannot reach the Esplora server' in str(x), x
+            fo = Failover(Esplora('http://127.0.0.1:9', 'regtest'), ex)    # the first does not answer: the backup does
+            assert fo.tip() == node.tip() and norm(fo.history(spks, w.birth)) == norm(node.history(spks, w.birth))
+            try:                                            # a refusal is an answer: not passed to the backup
+                Failover(ex, Esplora('http://127.0.0.1:9', 'regtest')).broadcast('00')
+                raise AssertionError('broadcast a transaction of one byte')
+            except ChainError as x:
+                assert 'HTTP 400' in str(x) and 'cannot reach' not in str(x), x
+        finally:
+            fake.close()
+        print('an Esplora server: ok (the same as the node, and a spend sent through it)')
 
         # another phrase sees none of it
         Wallet.create(os.path.join(tmp, 'c'), 'regtest', bip39.new_phrase())

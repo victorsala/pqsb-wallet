@@ -1,5 +1,5 @@
 """The web page with no wallet, a new one, taking it off and importing its words, the history, the preferences
-(language, unit, network) and logging out, against the regtest node of tools/regtest.sh: python3 -m tests.test_web
+(language, unit, network, chain server) and logging out, against the regtest node of tools/regtest.sh: python3 -m tests.test_web
 
 A server on a free port and a temporary folder each run; the live wallets are not touched."""
 import http.client
@@ -12,6 +12,7 @@ import urllib.parse
 from http.server import ThreadingHTTPServer
 
 from pqsbw import web
+from pqsbw.chain import Esplora
 from pqsbw.wallet import Wallet, WalletError
 from tests.test_regtest import faucet, fund, mine, node
 
@@ -49,9 +50,8 @@ class Syncing:
     def __init__(self, node, ibd):
         self.node, self.ibd = node, ibd
 
-    def call(self, method, *params, **kw):
-        r = self.node.call(method, *params, **kw)
-        return dict(r, initialblockdownload=self.ibd, headers=r['blocks'] + 1000) if method == 'getblockchaininfo' else r
+    def syncing(self):
+        return (self.node.tip(), self.node.tip() + 1000) if self.ibd else None
 
     def __getattr__(self, name):
         return getattr(self.node, name)
@@ -72,7 +72,7 @@ def main():
     httpd = None
     try:
         os.makedirs(d, mode=0o700)
-        app = web.App(d, 'regtest', node)
+        app = web.App(d, 'regtest', node, default=lambda: node)
         site = web.Site([app], 0)
         web.Handler.site = site
         httpd = ThreadingHTTPServer(('127.0.0.1', 0), web.Handler)
@@ -226,6 +226,33 @@ def main():
         assert app.w.vault(i)['status'] == 'protected'
         c.extra = ''
         print('unit: ok')
+
+        # the chain server, changed in Preferences: an Esplora server that answers is kept in the wallet's config.json
+        # and read from at once; one that does not changes nothing; the default takes the file away
+        from tests.esplora_fake import FakeEsplora
+        fake = FakeEsplora(node)
+        try:
+            body = c.get('/preferences')[2]
+            assert 'It reads the regtest chain from Bitcoin Core' in body and 'name="chain" value="default" checked' in body, body
+            before = app.scan(force=True)['total']
+            code, _, body = c.post('/preferences/chain', {'chain': 'esplora', 'esplora': 'http://127.0.0.1:9'})
+            assert code == 200 and 'Could not connect, so nothing changed' in body and 'value="http://127.0.0.1:9"' in body, body
+            assert not os.path.exists(os.path.join(d, 'config.json')) and app.node is node
+            body = c.post('/preferences/chain', {'chain': 'bitcoind', 'rpc': 'http://127.0.0.1:9', 'rpc_user': '', 'rpc_password': 'x'})[2]
+            assert 'needs its address' in body and app.node is node, body
+            code, where, _ = c.post('/preferences/chain', {'chain': 'esplora', 'esplora': fake.url})
+            assert (code, where) == (303, '/preferences?done=chain'), (code, where)
+            assert isinstance(app.node, Esplora) and app.w.node is app.node
+            assert oct(os.stat(os.path.join(d, 'config.json')).st_mode & 0o777) == '0o600'
+            body = c.get('/preferences?done=chain')[2]
+            assert f'Connected: it reads the chain from Esplora, {fake.url}' in body and 'value="esplora" checked' in body, body
+            assert app.scan(force=True)['total'] == before and 'Confirmed balance' in c.get('/')[2]
+            code, where, _ = c.post('/preferences/chain', {'chain': 'default'})
+            assert (code, where) == (303, '/preferences?done=chain') and app.node is node
+            assert not os.path.exists(os.path.join(d, 'config.json'))
+        finally:
+            fake.close()
+        print('chain server: ok')
 
         # another network: its own wallet (none here), picked in Preferences
         sd = os.path.join(tmp, 'signet')

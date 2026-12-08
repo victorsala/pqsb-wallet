@@ -1,5 +1,16 @@
 # Changes
 
+## 0.6.0
+
+- No node to download: on signet the wallet reads the chain from an Esplora server, mempool.space by default and
+  Blockstream's when that one does not answer. Any Esplora server can be named, or your own Bitcoin Core node
+  (`chain`, `esplora`; `PQSBW_CHAIN`, `PQSBW_ESPLORA`). Regtest still reads its own node.
+- Preferences shows where each network reads the chain and changes it: a server is checked before it is kept, in the
+  wallet folder's `config.json`.
+- The compose file runs the wallet alone; `docker/compose.node.yaml` adds a signet node of your own.
+- The tests run the whole wallet against an Esplora server too (`tests/esplora_fake.py`, over the regtest node) and
+  check it reads the same as the node.
+
 ## 0.5.0
 
 - One page for every network of the config (`networks`, `PQSBW_NETWORKS`), on one port: each network keeps its own

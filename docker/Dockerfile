@@ -1,5 +1,5 @@
 # pqsb-wallet in one image: the wallet, Espresso Systems' PQSB (qsb2 with its CPU solver and its verifier) and
-# Bitcoin Core. Build it from the repository's root:
+# Bitcoin Core (for the tests' regtest node, and for docker/compose.node.yaml). Build it from the repository's root:
 #     docker build -f docker/Dockerfile -t pqsb-wallet .
 # or let docker/compose.yaml build it. The entrypoint (docker/entrypoint.sh) says what it runs.
 

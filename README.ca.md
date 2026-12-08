@@ -13,8 +13,9 @@ vaults: cap adreça normal, ni tan sols per al canvi. Només regtest i signet.
 
 - **Vaults des de 12 paraules.** Milers de vaults PQSB (`p2wsh-tags`, nivell 80) surten d'una frase BIP39, amb una
   derivació pròpia (`pqsb-wallet/v1`, congelada amb vectors de prova: [docs/DERIVATION.md](docs/DERIVATION.md)).
-- **Llegida de la cadena.** Els saldos, l'historial i les despeses pròpies es reconstrueixen des d'un node Bitcoin
-  Core amb filtres de blocs. Per restaurar-la n'hi ha prou amb les paraules.
+- **Llegida de la cadena, sense descarregar res.** Els saldos, l'historial i les despeses pròpies es reconstrueixen
+  des d'un servidor Esplora (per defecte, mempool.space a signet) o des del teu node Bitcoin Core. Per restaurar-la
+  n'hi ha prou amb les paraules.
 - **Una despesa per vault.** Un vault PQSB només es pot signar un cop: una despesa paga una o més adreces, i el canvi
   va a un vault nou. La cartera desa la despesa abans de mostrar-la, i no signa mai un vault dos cops.
 - **Comprovada abans de desar-la.** Cada despesa passa pel model de l'script de PQSB, per la biblioteca de consens de
@@ -42,9 +43,10 @@ L'última ordre escriu l'adreça de la pàgina amb el seu token: obre-la amb un 
 és la clau de la pàgina: no el comparteixis. La pàgina només escolta a `127.0.0.1:8771`. Per veure-la en català,
 posa `PQSBW_LANG: ca` a `docker/compose.yaml`, o tria «Català» a Preferències, a dalt de la pàgina.
 
-El fitxer compose engega dos contenidors de la mateixa imatge: un node signet podat (uns 7 GB quan està al dia, cosa
-que triga unes hores; mentrestant, la pàgina ho diu) i la cartera. Les monedes de signet són gratis: demana'n a una
-aixeta de signet i paga-les a l'adreça que et doni la pàgina.
+Llegeix la cadena del servidor Esplora de mempool.space, o sigui que funciona a l'instant i sense descarregar res
+(vegeu [D'on llegeix la cadena](#don-llegeix-la-cadena)). Les monedes de signet són gratis: demana'n a una aixeta de
+signet i paga-les a l'adreça que et doni la pàgina. Per llegir-la d'un node signet propi, també en un contenidor,
+afegeix `-f docker/compose.node.yaml` a cada ordre (el node triga unes hores i ocupa uns 7 GB).
 
 Altres ordres: `docker compose -f docker/compose.yaml run --rm wallet test` passa els tests amb un node regtest
 propi; `... exec wallet pqsbw-entrypoint scan` (o `receive`, `show N`...) fa servir la línia d'ordres.
@@ -52,16 +54,27 @@ propi; `... exec wallet pqsbw-entrypoint scan` (o `receive`, `show N`...) fa ser
 La imatge compila PQSB d'Espresso en un commit fix, amb el solver de CPU i el verificador, i Bitcoin Core 32.1
 comprovat amb els hashos publicats. No porta els fitxers de PQSB que la seva llicència exclou (vegeu [NOTICE](NOTICE)).
 
+## D'on llegeix la cadena
+
+Cada xarxa llegeix la cadena d'una font, que es tria a Preferències, a la pàgina (o a la configuració):
+
+- **Un servidor Esplora**, el de per defecte a signet: `https://mempool.space/signet/api`, i el de Blockstream
+  (`https://blockstream.info/signet/api`) quan aquell no respon. O qualsevol altre servidor Esplora, també un de propi
+  (un mempool o un esplora instal·lat per tu). No cal descarregar res, però el servidor veu les adreces dels teus
+  vaults i la teva IP, i et refies del que diu que hi ha a la cadena. No et pot moure les monedes: la cartera signa a
+  la teva màquina.
+- **El teu node Bitcoin Core**, amb `blockfilterindex=1` (pot ser podat): ningú no veu res. Regtest només té aquesta
+  opció, perquè la seva cadena només existeix a la teva màquina.
+
 ## Sense Docker
 
-Cal Python 3.11 o posterior, Bitcoin Core amb `blockfilterindex=1` i una còpia de
-[PQSB](https://github.com/EspressoSystems/PQSB) al commit `3580b12` amb el solver (`solver/build.sh`) i el verificador
-(`cargo build --release` a `verifier/`) compilats. `qrcode` és opcional i dibuixa els QR.
+Cal Python 3.11 o posterior i una còpia de [PQSB](https://github.com/EspressoSystems/PQSB) al commit `3580b12` amb el
+solver (`solver/build.sh`) i el verificador (`cargo build --release` a `verifier/`) compilats. Bitcoin Core només cal
+per a regtest o per llegir del teu node. `qrcode` és opcional i dibuixa els QR.
 
 ```bash
 export PQSB_APP=/camí/a/PQSB/pqai-btc-everything/implementation-app
-tools/signet.sh start                      # un node signet podat a ~/signet, o el teu (vegeu la configuració)
-python3 -m pqsbw --network signet serve    # diu on deixa l'adreça amb el token
+python3 -m pqsbw --network signet serve    # llegeix de mempool.space; diu on deixa l'adreça amb el token
 ```
 
 La configuració (el node, la carpeta de dades, el port, l'idioma...) va per variables d'entorn o per

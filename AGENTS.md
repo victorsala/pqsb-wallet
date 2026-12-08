@@ -17,8 +17,9 @@ Catalan, and a command line. Regtest and signet only: the code refuses every oth
 | `pqsbw/config.py` | where the files are, which node, how the page is served: environment, then a TOML file, then defaults |
 | `pqsbw/bip39.py` | the 12 words, their checksum, the seed |
 | `pqsbw/derive.py` | vault `n` from the seed (`docs/DERIVATION.md`); frozen |
-| `pqsbw/chain.py` | Bitcoin Core over RPC: `scanblocks` (block filters), `getblock`, mempool, fee estimates |
 | `pqsbw/wallet.py` | vaults, statuses, totals, history, receiving, planning and signing a spend, restoring, closing |
+| `pqsbw/chain.py` | where the wallet reads the chain: `Esplora` (the default on signet, with `Failover` to a backup) or `Bitcoind`; `connect()` picks a wallet's |
+| `tests/esplora_fake.py` | an Esplora server over the regtest node, so the tests run the wallet against both sources |
 | `pqsbw/web.py` | the page: `Site` (port, token, hosts) serves one `App` a network (its wallet and node); `pqsbw/style.css` its only style sheet; `pqsbw/i18n.py` the Catalan of every text, and amounts in sats or BTC |
 | `pqsbw/__main__.py` | the command line (`python3 -m pqsbw --help`) |
 | `tests/` | `test_derive` (derivation and its frozen vectors), `test_regtest` (the whole wallet), `test_web` (the page) |

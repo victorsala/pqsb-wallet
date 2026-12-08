@@ -204,6 +204,29 @@ CA = {
     'Log out of this browser. To come back you will need the address with the token again.':
         "Tanca la sessió en aquest navegador. Per tornar-hi necessitaràs un altre cop l'adreça amb el token.",
     'Log out': 'Tanca la sessió',
+    'Connected: it reads the chain from {where}.': 'Connectada: llegeix la cadena de {where}.',
+    'Chain server': 'Servidor de la cadena',
+    'It reads the {net} chain from {where}.': 'Llegeix la cadena de {net} de {where}.',
+    'The default': 'El de per defecte',
+    'An Esplora server': 'Un servidor Esplora',
+    'mempool.space, Blockstream or one of your own; nothing to download':
+        "mempool.space, Blockstream o un de propi; no cal descarregar res",
+    'Your own Bitcoin Core node': 'El teu node Bitcoin Core',
+    'with -blockfilterindex=1, and a user and password (rpcauth)': 'amb -blockfilterindex=1, i un usuari i contrasenya (rpcauth)',
+    'Esplora server': 'Servidor Esplora',
+    'Bitcoin Core: address': 'Bitcoin Core: adreça',
+    'Bitcoin Core: user': 'Bitcoin Core: usuari',
+    'Bitcoin Core: password': 'Bitcoin Core: contrasenya',
+    'A public server sees the addresses of your vaults and your IP address, and you trust it for what it says is on the '
+    'chain. Your own node shows nothing to anyone.':
+        "Un servidor públic veu les adreces dels teus vaults i la teva IP, i et refies del que diu que hi ha a la cadena. "
+        "El teu node no ensenya res a ningú.",
+    'Connect': 'Connecta',
+    'The Esplora server is an address that starts with https:// (or http://).':
+        "El servidor Esplora és una adreça que comença per https:// (o http://).",
+    'Your node needs its address (http://...), a user and a password.':
+        'El teu node necessita la seva adreça (http://...), un usuari i una contrasenya.',
+    'Could not connect, so nothing changed: {why}': "No s'ha pogut connectar, i no s'ha canviat res: {why}",
     '← Home': '← Inici',
     'Error': 'Error',
     'Could not do it': "No s'ha pogut fer",

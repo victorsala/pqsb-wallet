@@ -16,6 +16,7 @@ Vaults, History); "Close the wallet", from Preferences, takes the wallet off thi
 import hmac
 import html
 import io
+import json
 import os
 import re
 import secrets
@@ -27,6 +28,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import VERSION, bip39
+from . import chain
 from .chain import ChainError
 from .i18n import (LANGS, UNITS, amount, amount_input, amount_n, count, day_label, lang, num, parse_amount, plural,
                    set_lang, set_unit, short_when, t, unit, unit_code)
@@ -131,9 +133,11 @@ def three():
 
 
 class App:
-    """The wallet of one network: its folder, its node, and what a page keeps while a wallet is made or closed."""
-    def __init__(self, datadir, network, node):
-        self.dir, self.network, self.node = datadir, network, node
+    """The wallet of one network: its folder, its chain source (pqsbw/chain.py), and what a page keeps while a wallet
+    is made or closed. default: makes the source of the config, for Preferences to go back to; with none, the page
+    cannot change the source."""
+    def __init__(self, datadir, network, node, default=None):
+        self.dir, self.network, self.node, self.default = datadir, network, node, default
         self.w = self.load()
         self.lock = threading.Lock()
         self.pending = None                 # a new phrase being written down: (phrase, the three asked back, when)
@@ -149,17 +153,19 @@ class App:
         return w
 
     def first_block(self):
-        """The first block whose coins this node can still show: a pruned node has thrown the older ones away."""
-        info = self.node.call('getblockchaininfo')
-        return info.get('pruneheight', 0) if info.get('pruned') else 0
+        """The first block whose coins the source can still show: a pruned node has thrown the older ones away."""
+        return self.node.first_block()
 
     def syncing(self):
-        """(block, headers) while the node is still catching up with the network, else None. Not on regtest, whose
+        """(block, headers) while a node is still catching up with the network, else None. Not on regtest, whose
         node counts as catching up whenever its last block is a day old."""
-        if self.network == 'regtest':
-            return None
-        info = self.node.call('getblockchaininfo')
-        return (info['blocks'], info['headers']) if info.get('initialblockdownload') else None
+        return None if self.network == 'regtest' else self.node.syncing()
+
+    def use(self, node):
+        """Read the chain from `node` from now on."""
+        self.node = node
+        if self.w:
+            self.w.node, self.w.last = node, None
 
     def scan(self, force=False):
         last = self.w.last
@@ -349,6 +355,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self.app.lock.acquire(timeout=1):
                 return self._error(t('the wallet is busy (signing?): try again in a while'))
             try:
+                if p == ['preferences', 'chain']:
+                    return self.post_chain(f)
                 w = self.app.w
                 if w is None:
                     if p == ['new']:
@@ -396,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
                    f'<header><span class="brand">{e(t("PQSB wallet"))}</span></header><h1>{e(msg)}</h1>'
                    f'<p class="mut">{e(t("To open the wallet, open its address with the token: the server writes it to web-url.txt in its data folder."))}</p>')
 
-    def page_prefs(self, done=None):
+    def page_prefs(self, done=None, error=None, typed=None):
         def pick(name, current, items):     # items: (value, name shown, what it is)
             return ''.join(f'<label class="pick"><input type="radio" name="{name}" value="{e(v)}"'
                            f'{" checked" if v == current else ""}><span class="t">{e(shown)}</span>'
@@ -409,7 +417,11 @@ class Handler(BaseHTTPRequestHandler):
         langs = pick('lang', lang(), [(k, v, '') for k, v in LANGS.items()])
         units = pick('unit', unit_code(), [('sats', 'sats', t('whole numbers: 100,000,000 make a bitcoin')),
                                            ('btc', 'BTC', t('bitcoins, with 8 decimals'))])
-        note = f'<p class="note ok">{e(t("Preferences saved."))}</p>' if done == 'saved' else ''
+        note = {'saved': t('Preferences saved.'),
+                'chain': t('Connected: it reads the chain from {where}.', where=self.app.node.describe())}.get(done)
+        note = f'<p class="note ok">{e(note)}</p>' if note else ''
+        if error:
+            note += f'<p class="note">{e(error)}</p>'
         close = (f'<h2>{e(t("Wallet"))}</h2><p class="mut">{e(t("Close the wallet: it erases the 12 words and the records from this server, once you show you have the words. The money stays on the chain."))}</p>'
                  f'<a class="btn sec wide" href="/close">{e(t("Close the wallet"))}</a>' if self.app.w else '')
         body = (f'<h1>{e(t("Preferences"))}</h1>{note}'
@@ -418,10 +430,76 @@ class Handler(BaseHTTPRequestHandler):
                 f'<h2>{e(t("Language"))}</h2>{langs}'
                 f'<h2>{e(t("Unit"))}</h2>{units}<p class="hint">{e(t("Fees are always in sat/vB."))}</p>'
                 f'<button class="btn wide">{e(t("Save"))}</button></form>'
+                f'{self._chain_form(typed or {})}'
                 f'<h2>{e(t("Session"))}</h2><p class="mut">{e(t("Log out of this browser. To come back you will need the address with the token again."))}</p>'
                 f'<form method="post" action="/logout">{self._csrf()}<button class="btn sec wide">{e(t("Log out"))}</button></form>'
                 f'{close}<p class="hint">pqsb-wallet {e(VERSION)}</p>')
         self._page(t('Preferences'), body)
+
+    def _chain_form(self, typed):
+        """Where this network's wallet reads the chain, and a form to change it (when the page may)."""
+        a = self.app
+        head = (f'<h2>{e(t("Chain server"))}</h2><p class="mut">'
+                f'{e(t("It reads the {net} chain from {where}.", net=a.network, where=a.node.describe()))}</p>')
+        if not a.default:
+            return head
+        own = chain.own_settings(a.dir)
+        kind = typed.get('chain') or own.get('chain') or 'default'
+        try:
+            default = a.default().describe()
+        except ChainError as x:
+            default = str(x)
+
+        def opt(v, shown, about):
+            return (f'<label class="pick"><input type="radio" name="chain" value="{v}"{" checked" if v == kind else ""}>'
+                    f'<span class="t">{e(shown)}</span><span class="d">{e(about)}</span></label>')
+
+        def field(name, label, kind_='text', value=''):
+            return (f'<label class="f">{e(label)}</label><input type="{kind_}" name="{name}" value="{e(value)}" '
+                    f'autocomplete="off" spellcheck="false">')
+        pick = typed or own
+        return (head + f'<form method="post" action="/preferences/chain">{self._csrf()}'
+                + opt('default', t('The default'), default)
+                + opt('esplora', t('An Esplora server'), t('mempool.space, Blockstream or one of your own; nothing to download'))
+                + opt('bitcoind', t('Your own Bitcoin Core node'), t('with -blockfilterindex=1, and a user and password (rpcauth)'))
+                + '<div class="card">' + field('esplora', t('Esplora server'), 'url', pick.get('esplora', ''))
+                + field('rpc', t('Bitcoin Core: address'), 'url', pick.get('rpc', '')) + field('rpc_user', t('Bitcoin Core: user'), 'text', pick.get('rpc_user', ''))
+                + field('rpc_password', t('Bitcoin Core: password'), 'password')
+                + f'<p class="hint">{e(t("A public server sees the addresses of your vaults and your IP address, and you trust it for what it says is on the chain. Your own node shows nothing to anyone."))}</p></div>'
+                + f'<button class="btn sec wide">{e(t("Connect"))}</button></form>')
+
+    def post_chain(self, f):
+        """Change where this network's wallet reads the chain: a source that answers is kept in its folder's
+        config.json, which wins over the config; the default takes that file away."""
+        a, kind = self.app, f.get('chain')
+        if not a.default or kind not in ('default', 'esplora', 'bitcoind'):
+            return self._redirect('/preferences')
+        url = re.compile(r'https?://[^\s<>"]+')
+        if kind == 'esplora':
+            own = {'chain': 'esplora', 'esplora': f.get('esplora', '').strip()}
+            if not url.fullmatch(own['esplora']):
+                return self.page_prefs(error=t('The Esplora server is an address that starts with https:// (or http://).'), typed=f)
+        elif kind == 'bitcoind':
+            own = {'chain': 'bitcoind', 'rpc': f.get('rpc', '').strip(), 'rpc_user': f.get('rpc_user', '').strip(),
+                   'rpc_password': f.get('rpc_password', '')}
+            if not url.fullmatch(own['rpc']) or not own['rpc_user'] or not own['rpc_password']:
+                return self.page_prefs(error=t('Your node needs its address (http://...), a user and a password.'), typed=f)
+        else:
+            own = None
+        try:
+            node = chain.source(a.network, **own) if own else a.default()
+            node.tip()
+        except ChainError as x:
+            return self.page_prefs(error=t('Could not connect, so nothing changed: {why}', why=str(x)),
+                                   typed={k: v for k, v in f.items() if k != 'rpc_password'})
+        path = os.path.join(a.dir, 'config.json')
+        if own:
+            os.makedirs(a.dir, mode=0o700, exist_ok=True)
+            _write_private(path, json.dumps(own) + '\n')
+        elif os.path.exists(path):
+            os.remove(path)
+        a.use(node)
+        self._redirect('/preferences?done=chain')
 
     def post_prefs(self, f):
         keep = [(name, f.get(field)) for name, field, ok in ((LANG_COOKIE, 'lang', LANGS), (UNIT_COOKIE, 'unit', UNITS),
@@ -901,12 +979,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en'):
-    """wallets: [(network, folder, node)], the first being the network the page opens on. hosts: the host:port the
+    """wallets: [(network, folder, chain source, the config's source)], the first being the network the page opens on. hosts: the host:port the
     browser writes in its address bar (all others are refused); the first goes in the URL, written to url_file."""
-    for _, d, _ in wallets:
+    for _, d, *_ in wallets:
         os.makedirs(d, mode=0o700, exist_ok=True)
     os.makedirs(os.path.dirname(os.path.abspath(url_file)), mode=0o700, exist_ok=True)
-    old = [os.path.join(d, 'web-url.txt') for _, d, _ in wallets]      # up to 0.4 each network had its own page
+    old = [os.path.join(d, 'web-url.txt') for _, d, *_ in wallets]      # up to 0.4 each network had its own page
     token = None
     for path in [url_file] + old[:1]:       # the same token after a restart: the browser's cookie stays good
         try:
@@ -916,7 +994,7 @@ def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en'):
         if m:
             token = m.group(1)
             break
-    site = Site([App(d, n, node) for n, d, node in wallets], port, token, hosts=hosts, lang=lang)
+    site = Site([App(d, n, node, default) for n, d, node, default in wallets], port, token, hosts=hosts, lang=lang)
     Handler.site = site
     httpd = ThreadingHTTPServer((listen, port), Handler)
     _write_private(url_file, f'http://{site.hosts[0]}/?t={site.token}\n')

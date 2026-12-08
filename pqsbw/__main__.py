@@ -6,7 +6,7 @@ import os
 import sys
 
 from . import VERSION, bip39
-from .chain import Bitcoind, ChainError
+from .chain import Bitcoind, ChainError, Esplora, connect, default_source
 from .config import NETWORKS, Config, ConfigError
 from .wallet import Wallet, WalletError, _write_private, payments_of
 
@@ -16,13 +16,8 @@ def _datadir(a):
 
 
 def _node(datadir, network):
-    """The node of the wallet's own config.json, if it has one, else the one of pqsbw/config.py."""
-    c = Config(network)
-    path = os.path.join(datadir, 'config.json')
-    own = json.load(open(path)) if os.path.exists(path) else {}
-    if own:
-        return Bitcoind(own.get('rpc', c.rpc), cookie=own.get('cookie', c.cookie))
-    return Bitcoind(c.rpc, cookie=c.cookie, user=c.rpc_user, password=c.rpc_password)
+    """The chain source of the wallet's own config.json, if it names one, else the one of pqsbw/config.py."""
+    return connect(network, datadir)
 
 
 def _wallet(a):
@@ -42,11 +37,14 @@ def cmd_init(a):
     else:
         phrase = bip39.new_phrase()
         c = Config(a.network)
-        node = Bitcoind(a.rpc or c.rpc, cookie=a.cookie or c.cookie) if a.rpc or a.cookie else _node(d, a.network)
+        node = (Esplora(a.esplora, a.network) if a.esplora else
+                Bitcoind(a.rpc or c.rpc, cookie=a.cookie or c.cookie) if a.rpc or a.cookie else _node(d, a.network))
         birth = a.birth if a.birth is not None else node.tip()
     Wallet.create(d, a.network, phrase, birth=birth, restore=a.restore)
-    if a.rpc or a.cookie:
-        _write_private(os.path.join(d, 'config.json'), json.dumps({k: v for k, v in (('rpc', a.rpc), ('cookie', a.cookie)) if v}) + '\n')
+    own = ({'chain': 'esplora', 'esplora': a.esplora} if a.esplora else
+           dict({k: v for k, v in (('rpc', a.rpc), ('cookie', a.cookie)) if v}, chain='bitcoind') if a.rpc or a.cookie else None)
+    if own:
+        _write_private(os.path.join(d, 'config.json'), json.dumps(own) + '\n')
     print(f'wallet made in {d} ({a.network}), its coins read from block {birth:,}')
     if not a.restore:
         print('the 12 words (a test network):', bip39.normalize(phrase))
@@ -137,6 +135,7 @@ def cmd_serve(a):
     else:
         wallets = [(n, Config(n).datadir, _node(Config(n).datadir, n)) for n in c.networks]
         url_file = os.path.join(c.data, 'web-url.txt')
+    wallets = [(n, d, node, lambda n=n: default_source(n)) for n, d, node in wallets]
     web.serve(wallets, a.port or c.port, url_file, listen=c.listen, hosts=c.hosts, lang=c.lang)
 
 
@@ -144,6 +143,8 @@ def cmd_dev(a):
     if a.network != 'regtest':
         sys.exit('dev is for regtest only')
     node = _node(_datadir(a), a.network)
+    if not isinstance(node, Bitcoind):
+        sys.exit('dev needs a Bitcoin Core node: chain = "bitcoind"')
     if a.what == 'fund':
         addr, amount = a.args
         print(node.call('sendtoaddress', addr, f'{int(amount) / 1e8:.8f}', wallet='faucet'))
@@ -162,7 +163,7 @@ def main():
     sub = p.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('init', help='make a wallet: new 12 words, or --restore yours')
     s.add_argument('--restore', action='store_true')
-    s.add_argument('--rpc'); s.add_argument('--cookie')
+    s.add_argument('--rpc'); s.add_argument('--cookie'); s.add_argument('--esplora', help='read the chain from this Esplora server')
     s.add_argument('--birth', type=int, help='the first block to read (new words: the tip now; restored: 0)')
     s.set_defaults(f=cmd_init)
     sub.add_parser('scan', help='every vault, its coins and its status').set_defaults(f=cmd_scan)
