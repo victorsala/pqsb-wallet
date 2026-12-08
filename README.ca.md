@@ -2,12 +2,14 @@
 
 **Una cartera de Bitcoin 100% post-quàntica, com a experiment.** Cada adreça que dona és un vault SegWit de
 [PQSB](https://github.com/EspressoSystems/PQSB), d'Espresso Systems, i tots els diners entren i surten per aquests
-vaults: cap adreça normal, ni tan sols per al canvi. Només regtest i signet.
+vaults: cap adreça normal, ni tan sols per al canvi. A regtest, signet i mainnet.
 
 [English](README.md)
 
-> **Experimental.** Ningú no ha revisat aquest codi. Refusa mainnet, guarda les 12 paraules en clar en un fitxer, i
-> és per aprendre i rebre opinions. No hi posis monedes de valor.
+> **No està auditada. Posa-hi només el que et puguis permetre perdre.** Ningú no ha revisat aquest codi, ni el disseny
+> i el codi de PQSB en què es basa, i les 12 paraules es guarden en clar en un fitxer de la màquina on corre. Funciona a
+> mainnet perquè hi puguis jugar amb bitcoin de veritat: només quantitats petites. Aprèn-la abans a signet, on les
+> monedes són gratis.
 
 ## Què fa
 
@@ -21,7 +23,7 @@ vaults: cap adreça normal, ni tan sols per al canvi. Només regtest i signet.
 - **Comprovada abans de desar-la.** Cada despesa passa pel model de l'script de PQSB, per la biblioteca de consens de
   Bitcoin Core i per les regles de relay abans que la cartera la desi.
 - **Una pàgina web sense JavaScript**: totals, rebre (amb QR), enviar, tots els vaults, i un historial per dies amb
-  filtres i el saldo després de cada moviment. A Preferències es tria la xarxa (regtest, signet), l'idioma (català,
+  filtres i el saldo després de cada moviment. A Preferències es tria la xarxa (regtest, signet, mainnet), l'idioma (català,
   anglès) i la unitat (sats, BTC), i es tanca la sessió. I una línia d'ordres.
 - **Les eines de PQSB** poden agafar qualsevol vault: `lock-json` l'escriu en el seu format.
 
@@ -54,12 +56,28 @@ propi; `... exec wallet pqsbw-entrypoint scan` (o `receive`, `show N`...) fa ser
 La imatge compila PQSB d'Espresso en un commit fix, amb el solver de CPU i el verificador, i Bitcoin Core 32.1
 comprovat amb els hashos publicats. No porta els fitxers de PQSB que la seva llicència exclou (vegeu [NOTICE](NOTICE)).
 
+## Mainnet
+
+Mainnet és bitcoin de veritat. Afegeix-la a les xarxes que ofereix la pàgina (`PQSBW_NETWORKS=signet,mainnet`): les
+seves pàgines porten una franja que diu que la cartera no està auditada, i una cartera de mainnet només es crea o
+s'importa després de marcar una casella que ho diu. Les mateixes 12 paraules donen vaults diferents a cada xarxa.
+
+- Llegeix la cadena del servidor Esplora de Blockstream (`https://blockstream.info/api`), i del de mempool.space
+  (`https://mempool.space/api`) quan aquell no respon; o del teu node, i aleshores ningú no veu res.
+- Rebre diu quant costarà gastar aquell vault amb la comissió d'avui. Una despesa fa uns 1.200 vB (més que una de
+  normal: la signatura PQSB és llarga), així que rep-hi força més que la comissió, o se'n quedarà la major part.
+- Enviar signa i després mostra la transacció: l'envies des de la pàgina, pel servidor de la cadena, o copies l'hex al
+  teu node. Un vault només es signa un cop: tria bé la comissió, perquè després no es pot apujar.
+- Les despeses PQSB són transaccions estàndard normals: els nodes les retransmeten i els miners les minen tal com són,
+  sense cap camí especial cap a un miner.
+
 ## D'on llegeix la cadena
 
 Cada xarxa llegeix la cadena d'una font, que es tria a Preferències, a la pàgina (o a la configuració):
 
-- **Un servidor Esplora**, el de per defecte a signet: `https://mempool.space/signet/api`, i el de Blockstream
-  (`https://blockstream.info/signet/api`) quan aquell no respon. O qualsevol altre servidor Esplora, també un de propi
+- **Un servidor Esplora**, el de per defecte a signet i mainnet. A signet, `https://mempool.space/signet/api`, i el de
+  Blockstream (`https://blockstream.info/signet/api`) quan aquell no respon; a mainnet, al revés (vegeu
+  [Mainnet](#mainnet)). O qualsevol altre servidor Esplora, també un de propi
   (un mempool o un esplora instal·lat per tu). No cal descarregar res, però el servidor veu les adreces dels teus
   vaults i la teva IP, i et refies del que diu que hi ha a la cadena. No et pot moure les monedes: la cartera signa a
   la teva màquina.

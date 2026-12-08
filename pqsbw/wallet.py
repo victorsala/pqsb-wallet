@@ -19,7 +19,7 @@ import time
 from . import bip39, derive
 from .chain import ChainError
 
-from .config import NETWORKS
+from .config import NETWORKS, qsb2_network
 from qsb2 import check, model, p2wsh_tags, solver           # noqa: E402  (pqsbw puts PQSB on the path)
 from qsb2.tx import Input, Tx, dust, parse_tx, script_of_address
 
@@ -85,7 +85,7 @@ class Wallet:
         self.network = d['network']
         if self.network not in NETWORKS:
             raise WalletError(f'{datadir} holds a wallet for {self.network}: this version runs on '
-                              f'{" and ".join(NETWORKS)} only')
+                              f'{", ".join(NETWORKS)} only')
         self.birth = d.get('birth', 0)          # the first block that can hold its coins
         self._seed = bip39.seed(d['phrase'], d.get('passphrase', ''))
         self._locks = {}
@@ -96,7 +96,7 @@ class Wallet:
         """A wallet in datadir. restore: the words of a wallet used before, so its first scan takes every spend already
         on the chain as its own (only the words can sign a vault)."""
         if network not in NETWORKS:
-            raise WalletError(f'this version runs on {" and ".join(NETWORKS)} only, not {network}')
+            raise WalletError(f'this version runs on {", ".join(NETWORKS)} only, not {network}')
         phrase = bip39.normalize(phrase)
         bip39.check(phrase)
         os.makedirs(os.path.join(datadir, 'vaults'), mode=0o700, exist_ok=True)
@@ -144,7 +144,7 @@ class Wallet:
 
     def lock_json(self, i):
         """Vault i as the lock.json of PQSB's own tools (qsb2 p2wsh-spend), with its spend if it has one."""
-        d = p2wsh_tags.to_json(self.lock(i), self.network)
+        d = p2wsh_tags.to_json(self.lock(i), qsb2_network(self.network))
         rec = self.record(i)
         if rec:
             d.update(spent_by=rec['txid'], spend_hex=rec['hex'])
@@ -388,6 +388,16 @@ class Wallet:
             return FALLBACK_FEE_RATE[self.network]
         raise WalletError('the node gives no fee estimate: give a fee rate')
 
+    def spend_cost(self, i):
+        """What spending vault i would cost at today's fee rate, as (vbytes, sat/vB, sats): one payment and the change.
+        None without an estimate. A vault holding little more than this is hardly worth its spend."""
+        try:
+            rate = self.fee_rate()
+        except (WalletError, ChainError):
+            return None
+        size = self.lock(i).spend_vsize(b'\x00\x20' + bytes(32)) + CHANGE_VBYTES
+        return size, rate, math.ceil(rate * size)
+
     def plan(self, i, pays, fee_rate=None):
         """What the spend of vault i would be, before any search. `pays` is [(address, sats)], one entry or more; one
         of them may have sats None: it takes what is left, and there is no change. Otherwise the change goes to a
@@ -410,7 +420,7 @@ class Wallet:
         for k, (to, amount) in enumerate(pays, 1):
             to = (to or '').strip()
             try:
-                spk = script_of_address(to, self.network)
+                spk = script_of_address(to, qsb2_network(self.network))
             except (ValueError, KeyError) as e:
                 raise WalletError(f'address {k}: not an address of {self.network} ({e})') from None
             if spk == self.spk(i):
@@ -489,10 +499,7 @@ class Wallet:
         return rec
 
     def broadcast(self, i):
-        """Send the signed spend of vault i to the node. Only on regtest and signet: on mainnet you broadcast it
-        yourself, from your own node."""
-        if self.network not in ('regtest', 'signet'):
-            raise WalletError('on this network the wallet does not broadcast: send the hex from your own node')
+        """Send the signed spend of vault i through the chain source (its hex can also go from a node of your own)."""
         rec = self.record(i)
         if not rec:
             raise WalletError(f'vault {i} has no signed spend')

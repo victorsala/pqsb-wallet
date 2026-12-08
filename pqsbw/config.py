@@ -1,11 +1,12 @@
 """Where the wallet keeps its files, which node it reads and how its page is served.
 
 Each setting comes from the first of: an environment variable; the file named by PQSBW_CONFIG, or else
-~/.config/pqsbw/config.toml if there is one; a default for a machine that runs its own node with tools/regtest.sh or
-tools/signet.sh (regtest) or reads signet from mempool.space's Esplora server (signet). In the file, the settings of one network go in a table of its name:
+~/.config/pqsbw/config.toml if there is one; a default for a machine that runs its own node with tools/regtest.sh
+(regtest), or reads the chain from a public Esplora server (signet: mempool.space; mainnet: Blockstream's). In the
+file, the settings of one network go in a table of its name:
 
     data = "/srv/pqsbw"                       # PQSBW_DATA: each network's wallet in a folder of its name
-    networks = ["signet", "regtest"]          # PQSBW_NETWORKS, comma separated: the networks the page offers
+    networks = ["signet", "mainnet"]          # PQSBW_NETWORKS, comma separated: the networks the page offers
     lang = "en"                               # PQSBW_LANG: en or ca, until the visitor picks one on the page
     listen = "127.0.0.1"                      # PQSBW_LISTEN: the address the page listens on
     pqsb = "/opt/PQSB/pqai-btc-everything/implementation-app"     # PQSB_APP: Espresso's PQSB code
@@ -26,14 +27,23 @@ settings (written by Preferences on the page, or by init --esplora / --rpc), whi
 import os
 import tomllib
 
-NETWORKS = ('regtest', 'signet')             # this version runs on no network with coins of value
+NETWORKS = ('regtest', 'signet', 'mainnet')  # mainnet: real bitcoin, with a wallet nobody has audited (see the README)
+TEST_NETWORKS = ('regtest', 'signet')       # coins of no value
+QSB2_NETWORK = {'mainnet': 'main'}           # what PQSB's code (and Bitcoin Core) call it
 LANGS = ('en', 'ca')
-RPC_PORT = {'regtest': 18443, 'signet': 38332}
-PAGE_PORT = {'regtest': 8770, 'signet': 8771}
+RPC_PORT = {'regtest': 18443, 'signet': 38332, 'mainnet': 8332}
+PAGE_PORT = {'regtest': 8770, 'signet': 8771, 'mainnet': 8772}
 CHAINS = ('esplora', 'bitcoind')
-DEFAULT_CHAIN = {'regtest': 'bitcoind', 'signet': 'esplora'}                 # regtest is a chain of this machine only
-DEFAULT_ESPLORA = {'signet': 'https://mempool.space/signet/api'}
-BACKUP_ESPLORA = {'signet': 'https://blockstream.info/signet/api'}     # asked when the default does not answer
+DEFAULT_CHAIN = {'regtest': 'bitcoind', 'signet': 'esplora', 'mainnet': 'esplora'}   # regtest is of this machine only
+# Blockstream's first on mainnet, as Felt does: mempool.space turns away a wallet that asks about many addresses at once
+DEFAULT_ESPLORA = {'signet': 'https://mempool.space/signet/api', 'mainnet': 'https://blockstream.info/api'}
+BACKUP_ESPLORA = {'signet': 'https://blockstream.info/signet/api',     # asked when the default does not answer
+                  'mainnet': 'https://mempool.space/api'}
+
+
+def qsb2_network(network):
+    """The network's name for PQSB's code: main for mainnet, the same name for the others."""
+    return QSB2_NETWORK.get(network, network)
 
 
 class ConfigError(Exception):
@@ -64,7 +74,7 @@ def pqsb_app():
 class Config:
     def __init__(self, network):
         if network not in NETWORKS:
-            raise ConfigError(f'this version runs on {" and ".join(NETWORKS)} only, not {network}')
+            raise ConfigError(f'this version runs on {", ".join(NETWORKS)} only, not {network}')
         self.network = network
         f = config_file()
         net = f.get(network, {})
@@ -84,7 +94,7 @@ class Config:
         nets = [n.strip() for n in nets.split(',') if n.strip()] if nets else f.get('networks') or [network]
         for n in nets:
             if n not in NETWORKS:
-                raise ConfigError(f'networks names {n}: this version runs on {" and ".join(NETWORKS)} only')
+                raise ConfigError(f'networks names {n}: this version runs on {", ".join(NETWORKS)} only')
         self.networks = [network] + [n for n in nets if n != network]     # where the page opens comes first
         self.lang = top('PQSBW_LANG', 'lang', 'en')
         if self.lang not in LANGS:
@@ -100,7 +110,8 @@ class Config:
         cookie = own('PQSBW_COOKIE', 'cookie', None)
         if cookie is None and not self.rpc_user:     # the node of tools/<network>.sh, or else bitcoind's own folder
             mine = os.path.expanduser(f'~/{network}/{network}/.cookie')
-            cookie = mine if os.path.exists(mine) else os.path.expanduser(f'~/.bitcoin/{network}/.cookie')
+            sub = '' if network == 'mainnet' else f'{network}/'      # mainnet's cookie is at the top of the folder
+            cookie = mine if os.path.exists(mine) else os.path.expanduser(f'~/.bitcoin/{sub}.cookie')
         self.cookie = os.path.expanduser(cookie) if cookie else None
         self.port = int(own('PQSBW_PORT', 'port', f.get('port') or PAGE_PORT[network]))
         hosts = env('PQSBW_HOSTS')

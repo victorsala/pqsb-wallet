@@ -1,10 +1,12 @@
 # Adds a pruned signet node to docker/compose.yaml, and the wallet reads the chain from it instead of a public server:
 #     docker compose -f docker/compose.yaml -f docker/compose.node.yaml up -d --build
 # The node needs some hours and about 7 GB to catch up with signet; the page says so meanwhile. No port of it is
-# published: the wallet reaches it inside the compose network, with the cookie from the shared volume.
+# published: the wallet reaches it inside the compose network, with the cookie from the shared volume. The page then
+# offers signet only: these settings would apply to mainnet as well (for both, give each network its table in a
+# config.toml, PQSBW_CONFIG).
 services:
   signet:
-    image: pqsb-wallet:0.6.1
+    image: pqsb-wallet:0.7.0
     command: ["bitcoind"]
     volumes:
       - signet:/bitcoin
@@ -14,6 +16,7 @@ services:
   wallet:
     depends_on: [signet]
     environment:
+      PQSBW_NETWORKS: signet
       PQSBW_CHAIN: bitcoind
       PQSBW_RPC: http://signet:38332
       PQSBW_COOKIE: /bitcoin/signet/.cookie

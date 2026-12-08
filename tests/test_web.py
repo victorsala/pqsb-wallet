@@ -282,6 +282,36 @@ def main():
         c.extra = ''
         print('network: ok')
 
+        # mainnet: real bitcoin. A band on every page, a box to tick before a wallet is made or imported, bc1 addresses
+        md = os.path.join(tmp, 'mainnet')
+        site.apps['mainnet'] = web.App(md, 'mainnet', Syncing(node, False))
+        assert 'real bitcoin, with a wallet nobody has audited' in c.get('/preferences')[2]
+        c.extra = '; pqsbw_net=mainnet'
+        body = c.get('/')[2]
+        assert 'class="net real"' in body and 'This wallet has not been audited' in body and 'No wallet' in body, body
+        body = c.get('/import')[2]
+        assert 'type="checkbox" name="risk" value="yes" required' in body, body
+        code, _, body = c.post('/import', {'words': phrase, 'block': '0'})
+        assert code == 200 and 'Tick the box first' in body and not os.path.exists(os.path.join(md, 'seed.json')), body
+        m = site.apps['mainnet']
+        assert 'This is real bitcoin' in c.get('/new')[2]
+        mp, mw, _ = m.pending
+        assert 'name="risk"' in c.get('/new?step=2')[2]
+        code, _, body = c.post('/new', typed(mp, mw))
+        assert code == 200 and 'Tick the box first' in body and not os.path.exists(os.path.join(md, 'seed.json')), body
+        code, where, _ = c.post('/new', dict(typed(mp, mw), risk='yes'))
+        assert (code, where) == (303, '/?done=new') and m.w.network == 'mainnet', (code, where)
+        assert m.w.address(0).startswith('bc1q') and len(m.w.address(0)) == 62, m.w.address(0)
+        m.w.fee_rate = lambda: 3.0                # what a spend costs at today's rate, on receive
+        body = c.get('/receive')[2]
+        size = m.w.spend_cost(0)[0]
+        assert 600 < size < 2000 and f'({size:,} vB)' in body and 'Spending this vault will cost about' in body, (size, body)
+        del m.w.fee_rate
+        c.extra = '; pqsbw_net=signet'
+        assert 'class="real"' not in c.get('/')[2]
+        c.extra = ''
+        print('mainnet: ok')
+
         # logging out: the token's cookie goes; with no token, a page that says where the address is
         code, where, _ = c.post('/logout', {})
         assert (code, where) == (303, '/?out=1') and any(x.startswith(f'{site.cookie()}=;') and 'Max-Age=0' in x for x in c.set), c.set

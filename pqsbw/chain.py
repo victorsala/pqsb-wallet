@@ -30,7 +30,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 
-from .config import BACKUP_ESPLORA, CHAINS, DEFAULT_ESPLORA, Config
+from .config import BACKUP_ESPLORA, CHAINS, DEFAULT_ESPLORA, Config, qsb2_network
 
 SATS = 100_000_000
 
@@ -229,7 +229,7 @@ class Esplora:
                     time.sleep(1 + 2 * attempt)     # give up soon, so the backup is asked; one cut once: again
                     continue
                 raise Unreachable(f'cannot reach the Esplora server at {public_url(self.url)}: {e}') from None
-            if r.status == 200:
+            if 200 <= r.status < 300:      # mempool.space answers some reads with 203
                 return text
             if r.status in (429, 502, 503, 504) and attempt < 3:      # busy: wait a little and ask again
                 time.sleep(1 + 2 * attempt)
@@ -276,7 +276,7 @@ class Esplora:
         from qsb2.tx import segwit_address
         if len(spk) < 4 or not (spk[0] == 0 or 0x51 <= spk[0] <= 0x60) or spk[1] != len(spk) - 2:
             raise ChainError(f'not a segwit script: {spk.hex()}')
-        return segwit_address(self.network, spk[0] - 0x50 if spk[0] else 0, spk[2:])
+        return segwit_address(qsb2_network(self.network), spk[0] - 0x50 if spk[0] else 0, spk[2:])
 
     def _txs(self, addr):
         """Every transaction that pays or spends from addr: the mempool's and the first page of the chain's, then

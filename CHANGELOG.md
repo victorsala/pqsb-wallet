@@ -1,5 +1,17 @@
 # Changes
 
+## 0.7.0
+
+- Mainnet, to play with real bitcoin. Not audited: put in only what you can afford to lose. Its pages carry a band
+  that says so, and a mainnet wallet is made or imported only after ticking a box that says so too.
+- On mainnet the chain comes from Blockstream's Esplora server, and mempool.space's when that one does not answer (as
+  Felt does); or from your own node.
+- Receive says, on mainnet, what spending that vault will cost at today's fee rate.
+- The wallet sends a signed spend on every network, through the chain source; its hex is still shown, for your own
+  node.
+- The derivation takes `mainnet` as its network name (vectors in docs/DERIVATION.md); PQSB's code calls it `main`.
+- A server answer of 203 (mempool.space's, now and then) counts as an answer.
+
 ## 0.6.1
 
 - A chain server on another network is refused before it is kept: the wallet asks it for block 0, which differs

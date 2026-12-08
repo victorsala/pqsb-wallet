@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import VERSION, bip39
 from . import chain
 from .chain import ChainError
-from .config import BACKUP_ESPLORA, DEFAULT_ESPLORA
+from .config import BACKUP_ESPLORA, DEFAULT_ESPLORA, TEST_NETWORKS
 from .i18n import (LANGS, UNITS, amount, amount_input, amount_n, count, day_label, lang, num, parse_amount, plural,
                    set_lang, set_unit, short_when, t, unit, unit_code)
 from .wallet import Wallet, WalletError, _write_private, payments_of
@@ -68,8 +68,10 @@ NEW_WORDS_FOR = 30 * 60                                 # seconds a new phrase w
 LANG_COOKIE, NET_COOKIE, UNIT_COOKIE = 'pqsbw_lang', 'pqsbw_net', 'pqsbw_unit'     # the preferences
 KEEP = '; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000'
 ABOUT_NET = {'regtest': 'a private test chain of this machine, with coins made on demand',
-             'signet': 'the public test network: its coins have no value'}
-EXPLORER = {'signet': 'https://mempool.space/signet/tx/'}                     # regtest has none
+             'signet': 'the public test network: its coins have no value',
+             'mainnet': 'real bitcoin, with a wallet nobody has audited: only what you can afford to lose'}
+EXPLORER = {'signet': 'https://mempool.space/signet/tx/', 'mainnet': 'https://mempool.space/tx/'}   # regtest has none
+RISK = 'Real bitcoin. This wallet has not been audited: put in it only what you can afford to lose.'
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 with open(os.path.join(os.path.dirname(__file__), 'style.css'), encoding='utf-8') as _f:
     CSS = _f.read()
@@ -259,9 +261,11 @@ class Handler(BaseHTTPRequestHandler):
                          f'<link rel="stylesheet" href="/style.css"></head><body><div class="wrap">{inner}</div></body></html>')
 
     def _page(self, title, body, code=200, back=True):
+        real = self.app.network not in TEST_NETWORKS
         top = (f'<header><a class="brand" href="/">{e(t("PQSB wallet"))}</a>'
-               f'<a class="net" href="/preferences" title="{e(t("Network"))}">{e(self.app.network)}</a>'
+               f'<a class="net{" real" if real else ""}" href="/preferences" title="{e(t("Network"))}">{e(self.app.network)}</a>'
                f'<a class="prefs" href="/preferences">{e(t("Preferences"))}</a></header>'
+               + (f'<p class="real">{e(t(RISK))}</p>' if real else '')        # on every page of mainnet
                + (f'<a class="back" href="/">{e(t("← Home"))}</a>' if back else ''))
         self._html(code, title, top + body)
 
@@ -551,6 +555,17 @@ class Handler(BaseHTTPRequestHandler):
             f'<div><label class="f">{e(t("Word {n}", n=k + 1))}</label><input type="text" name="p{k}" autocomplete="off" '
             f'autocapitalize="none" spellcheck="false" required></div>' for k in which) + '</div>'
 
+    def _risk(self):
+        """On mainnet, a box to tick before a wallet is made or imported: the browser asks for it, and so does post_new."""
+        if self.app.network in TEST_NETWORKS:
+            return ''
+        return (f'<label class="agree"><input type="checkbox" name="risk" value="yes" required><span>'
+                f'{e(t("I understand: this wallet has not been audited, its words are kept on this server, and I can lose what I put in it."))}'
+                f'</span></label>')
+
+    def _risk_ok(self, f):
+        return self.app.network in TEST_NETWORKS or f.get('risk') == 'yes'
+
     @staticmethod
     def _typed_ok(f, phrase, which):
         words = phrase.split()
@@ -564,13 +579,14 @@ class Handler(BaseHTTPRequestHandler):
         if check:
             body = (f'<h1>{e(t("New wallet"))}</h1>'
                     f'<p class="mut">{t("<b>2. Check that you have them.</b> Type these three of the words you wrote down.")}</p>'
-                    f'<form method="post" action="/new">{self._csrf()}{self._ask(which, error)}'
+                    f'<form method="post" action="/new">{self._csrf()}{self._ask(which, error)}{self._risk()}'
                     f'<button class="btn wide">{e(t("Create the wallet"))}</button></form>'
                     f'<a class="btn sec wide" href="/new">{e(t("See the words again"))}</a>')
             return self._page(t('New wallet'), body)
         body = (f'<h1>{e(t("New wallet"))}</h1><p class="mut">'
                 f'{t("<b>1. Write down the 12 words</b> by hand, in order, and keep them away from the computer. Whoever has them has the money, and without them it cannot be recovered.")}</p>'
-                f'{self._words(phrase)}<p class="note">{e(t("It is a test network, but practise as if it were real."))}</p>'
+                f'{self._words(phrase)}<p class="note">'
+                f'{e(t("It is a test network, but practise as if it were real.") if a.network in TEST_NETWORKS else t("This is real bitcoin: whoever has these words has the money."))}</p>'
                 f'<a class="btn wide" href="/new?step=2">{e(t("I have written them down"))}</a>'
                 f'<form method="post" action="/new/other">{self._csrf()}<button class="btn sec wide">{e(t("Other words"))}'
                 f'</button></form>')
@@ -581,6 +597,8 @@ class Handler(BaseHTTPRequestHandler):
         if not a.pending or time.time() - a.pending[2] > NEW_WORDS_FOR:
             return self._redirect('/new')
         phrase, which, _ = a.pending
+        if not self._risk_ok(f):
+            return self.page_new(True, t('Tick the box first: this wallet has not been audited.'))
         if not self._typed_ok(f, phrase, which):
             return self.page_new(True, t('A word is not the right one. Look at them again.'))
         Wallet.create(a.dir, a.network, phrase, birth=a.node.tip())
@@ -600,11 +618,13 @@ class Handler(BaseHTTPRequestHandler):
                 f'<label class="f">{e(t("First block to read"))}</label>'
                 f'<input type="number" name="block" value="{e(first if birth is None else birth)}" min="{first}" max="{tip}" step="1">'
                 f'<p class="hint">{e(hint)} {e(t("If you know the block of when you made it, put it in: reading will be faster."))}</p></div>'
-                f'<button class="btn wide">{e(t("Restore the wallet"))}</button></form>')
+                f'{self._risk()}<button class="btn wide">{e(t("Restore the wallet"))}</button></form>')
         self._page(t('Import words'), body)
 
     def post_import(self, f):
         a, words, birth = self.app, f.get('words', ''), f.get('block', '').strip()
+        if not self._risk_ok(f):
+            return self.page_import(t('Tick the box first: this wallet has not been audited.'), words, birth)
         try:
             phrase = bip39.check(words)
         except ValueError as x:
@@ -700,14 +720,18 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------ receive
     def page_receive(self):
-        i, addr = self.app.w.receive()
+        w = self.app.w
+        i, addr = w.receive()
         qr = f'<div class="qr">{qr_svg(addr)}</div>' if qrcode else ''
+        cost = w.spend_cost(i) if w.network not in TEST_NETWORKS else None    # what a spend takes, in real money
+        cost = (f'<p class="note">{e(t("Spending this vault will cost about {fee} at today’s {rate} sat/vB ({vb} vB): receive well above that, or the fee takes most of it.", fee=amount(cost[2]), rate=num(round(cost[1], 1)), vb=count(cost[0])))}</p>'
+                if cost else '')
         body = (f'<h1>{e(t("Receive"))}</h1><p class="mut">'
                 + t('Pay to this address from your wallet. It is <a href="/vault/{i}">vault {i}</a>: empty, with nothing on '
                     'the way and never signed.', i=i) + f'</p>{qr}'
                 f'<p class="addr">{e(grouped(addr))}</p>'
                 f'<input class="copy" type="text" readonly value="{e(addr)}" aria-label="{e(t("address to copy"))}">'
-                f'<p class="note">{e(t("One address, one payment. A vault can be spent only once and only with one coin: if you expect another, ask for a new address."))}</p>'
+                f'<p class="note">{e(t("One address, one payment. A vault can be spent only once and only with one coin: if you expect another, ask for a new address."))}</p>{cost}'
                 f'<form method="post" action="/receive/new">{self._csrf()}<button class="btn sec">{e(t("New address"))}</button></form>')
         self._page(t('Receive'), body)
 
@@ -786,7 +810,8 @@ class Handler(BaseHTTPRequestHandler):
         if rate in (None, ''):
             rate = round(est, 1) if est else {'regtest': 2.0, 'signet': 1.0}.get(w.network, '')
         hint = (t('The node recommends {r} sat/vB.', r=num(round(est, 1))) if est else
-                t('The node has no estimate: on {net} 1 sat/vB is enough.', net=w.network))
+                t('The node has no estimate: on {net} 1 sat/vB is enough.', net=w.network) if w.network in TEST_NETWORKS else
+                t('The server gives no estimate: write a fee rate (mempool.space shows today’s).'))
         lines = ''
         for k, (to, amt) in enumerate(rows):
             rm = (f'<button class="btn sec small" name="action" value="remove{k}" formnovalidate '

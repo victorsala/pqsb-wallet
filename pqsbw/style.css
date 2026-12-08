@@ -8,6 +8,12 @@ header .brand{font-weight:700;font-size:1.15rem;color:var(--fg);text-decoration:
 header .net{margin-left:auto;font-size:.75rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;
 padding:.2rem .6rem;border-radius:99px;background:var(--fg);color:var(--bg);text-decoration:none}
 .back{display:inline-block;margin:.6rem 0 0;color:var(--mut);text-decoration:none}.back:hover{color:var(--fg)}
+header .net.real{background:var(--warn);color:#fff}
+p.real{margin:.3rem 0 0;padding:.45rem .8rem;border-radius:10px;background:var(--warnbg);border:1px solid #efc2ad;
+color:var(--warn);font-size:.85rem;font-weight:600}
+.agree{display:flex;gap:.7rem;align-items:flex-start;margin:1rem 0;padding:.9rem 1rem;border:1px solid #efc2ad;
+border-radius:12px;background:var(--warnbg);color:#5c2410;font-size:.92rem;cursor:pointer}
+.agree input{margin-top:.25rem;accent-color:var(--warn)}
 h1{font-size:1.6rem;margin:.4rem 0 1rem}h2{font-size:1.05rem;margin:1.8rem 0 .7rem}
 .hero{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:1.4rem 1.4rem 1.2rem;margin-top:.8rem}
 .hero .k{color:var(--mut);font-size:.9rem}.hero .v{font-size:2.6rem;font-weight:650;letter-spacing:-.02em;

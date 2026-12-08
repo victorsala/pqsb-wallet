@@ -7,7 +7,7 @@ import sys
 
 from . import VERSION, bip39
 from .chain import Bitcoind, ChainError, Esplora, connect, default_source, network_of
-from .config import NETWORKS, Config, ConfigError
+from .config import NETWORKS, TEST_NETWORKS, Config, ConfigError
 from .wallet import Wallet, WalletError, _write_private, payments_of
 
 
@@ -51,8 +51,12 @@ def cmd_init(a):
     if own:
         _write_private(os.path.join(d, 'config.json'), json.dumps(own) + '\n')
     print(f'wallet made in {d} ({a.network}), its coins read from block {birth:,}')
+    if a.network not in TEST_NETWORKS:
+        print('mainnet: real bitcoin, and this wallet has not been audited. Put in only what you can afford to lose; '
+              f'the words are kept in {d}/seed.json, not encrypted.', file=sys.stderr)
     if not a.restore:
-        print('the 12 words (a test network):', bip39.normalize(phrase))
+        print('the 12 words' + (' (a test network):' if a.network in TEST_NETWORKS else ' (write them down by hand):'),
+              bip39.normalize(phrase))
 
 
 def cmd_scan(a):
@@ -179,7 +183,7 @@ def main():
     s.add_argument('--fee-rate', type=float); s.add_argument('--yes', action='store_true')
     s.set_defaults(f=cmd_send)
     s = sub.add_parser('hex', help='the signed spend of a vault, as hex'); s.add_argument('vault', type=int); s.set_defaults(f=cmd_hex)
-    s = sub.add_parser('broadcast', help='send it (regtest and signet)'); s.add_argument('vault', type=int); s.set_defaults(f=cmd_broadcast)
+    s = sub.add_parser('broadcast', help='send it through the chain source'); s.add_argument('vault', type=int); s.set_defaults(f=cmd_broadcast)
     s = sub.add_parser('lock-json', help="a vault as PQSB's lock.json, written 600")
     s.add_argument('vault', type=int); s.add_argument('out'); s.set_defaults(f=cmd_lock_json)
     s = sub.add_parser('serve', help='the web page'); s.add_argument('--port', type=int); s.set_defaults(f=cmd_serve)

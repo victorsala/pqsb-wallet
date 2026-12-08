@@ -35,6 +35,28 @@ b = derive.vault(seed, 'regtest', 0)
 check(f'vault 0 is the same twice (one vault in {took * 1000:.0f} ms)', a.script == b.script and a.s == b.s and a.key == b.key)
 check('vault 1 is another vault', derive.vault(seed, 'regtest', 1).script != a.script)
 check('the same number on signet is another vault', derive.vault(seed, 'signet', 0).script != a.script)
+check('and on mainnet, another again', derive.vault(seed, 'mainnet', 0).script not in (a.script, derive.vault(seed, 'signet', 0).script))
+# mainnet is "main" to PQSB's code: its addresses are bc1, and other networks' addresses are refused
+from qsb2.tx import script_of_address
+from pqsbw.chain import Esplora
+from pqsbw.config import qsb2_network
+m = derive.vault(seed, 'mainnet', 0)
+check('a mainnet vault has a bc1q address', derive.address(m, 'mainnet').startswith('bc1q'))
+check('an Esplora server is asked about the same bc1q address',
+      Esplora('https://example.invalid', 'mainnet')._address(derive.script_pubkey(m)) == derive.address(m, 'mainnet'))
+check('a mainnet address gives its script back', script_of_address(derive.address(m, 'mainnet'), qsb2_network('mainnet')) == derive.script_pubkey(m))
+check('the lock file of a mainnet vault says main, for the PQSB tools', p2wsh_tags.to_json(m, qsb2_network('mainnet'))['network'] == 'main')
+for other, net in (('tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx', 'a signet address'), ('mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn', 'a testnet P2PKH')):
+    try:
+        script_of_address(other, qsb2_network('mainnet'))
+        check(f'{net} is refused on mainnet', False)
+    except ValueError:
+        check(f'{net} is refused on mainnet', True)
+for good in ('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', '1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2', '3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy'):
+    try:
+        check(f'{good[:6]}… is a mainnet address', len(script_of_address(good, qsb2_network('mainnet'))) in (22, 23, 25))
+    except ValueError as x:
+        check(f'{good[:6]}… is a mainnet address ({x})', False)
 check('another phrase gives another vault', derive.vault(bip39.seed(p), 'regtest', 0).script != a.script)
 limits, n, sched, sizes, cap = p2wsh_tags.LEVELS[80]
 check(f'the lock is level 80 with tags: {n} commitments, limits {list(limits)}', a.D == tuple(limits) and a.n == n and a.sched == sched)

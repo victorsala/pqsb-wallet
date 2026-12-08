@@ -24,6 +24,8 @@ from . import PQSB_APP  # noqa: F401  (puts qsb2 on the path)
 from qsb2 import ecc, predicate as pr, p2wsh_tags
 from qsb2.tx import p2wsh_address
 
+from .config import qsb2_network
+
 SCHEME = 'pqsb-wallet/v1'
 LOCK = 'p2wsh-tags'
 LEVEL = 80
@@ -90,4 +92,4 @@ def script_pubkey(lock):
 
 
 def address(lock, network):
-    return p2wsh_address(network, lock.script)
+    return p2wsh_address(qsb2_network(network), lock.script)

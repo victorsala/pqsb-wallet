@@ -36,6 +36,24 @@
   "script_sha256": "b03ba284f86cff1f860f9effd812db5f8475aca2a27ec7c3024c54292c710312"
  },
  {
+  "passphrase": "",
+  "network": "mainnet",
+  "index": 0,
+  "vault_key": "ca883b4a23b0a8c2052cdd179bc7eaefc013c6fc95f934a8aea7fd5f643bd9d1a39045b1534599210dab24e4015ddef142d3fdc21830baf49bb4580494f06676",
+  "address": "bc1q7eq35qmps3w7agqgwt0kqge2tqap02yj6gqlk6jalxu705d9f3zsqy2yqz",
+  "script_bytes": 2686,
+  "script_sha256": "f6411a0361845deea00872df60232a583a17a892d201fb6a5df9b9e7d1a54c45"
+ },
+ {
+  "passphrase": "",
+  "network": "mainnet",
+  "index": 1,
+  "vault_key": "ec24f89a89c4ed88603299ac4eb259100ac40c6d5cb18a32be21ae6a6c8d2b7957aea3183dc472d25d781a0edd44941b92314d1b703dd169bdca6d796c46c548",
+  "address": "bc1qzvxtca2saxjp5umzehu4h07ak6cph6qchxnhjd2vg37r866damnqvegxhz",
+  "script_bytes": 2686,
+  "script_sha256": "130cbc7550e9a41a7362cdf95bbfddb6b01be818b9a779354c447c33eb4deee6"
+ },
+ {
   "passphrase": "TREZOR",
   "network": "regtest",
   "index": 0,
@@ -70,5 +88,23 @@
   "address": "tb1qpqnrzm9km952hxlc8jd6fq58j775xnjes0w30y4npxay2rl5ckkqypqh6v",
   "script_bytes": 2686,
   "script_sha256": "0826316cb6d968ab9bf83c9ba4828797bd434e5983dd1792b309ba450ff4c5ac"
+ },
+ {
+  "passphrase": "TREZOR",
+  "network": "mainnet",
+  "index": 0,
+  "vault_key": "31cdad4733e00d3cda61a655a7a0d36c33846954a3305feb56527b274cd6ab0fd96c5d99eb67edff3bccab46568e2eeb27fee602f4ff6891f3ca86ba975dff7c",
+  "address": "bc1qhvw84welp67sn9u76g3fsl38j6wh7mre55j8aauthg0ss9lrrxjsyvxcxe",
+  "script_bytes": 2686,
+  "script_sha256": "bb1c7abb3f0ebd09979ed222987e27969d7f6c79a5247ef78bba1f0817e319a5"
+ },
+ {
+  "passphrase": "TREZOR",
+  "network": "mainnet",
+  "index": 1,
+  "vault_key": "8b11f6beae79ac589f0a2d561e022d58a2e7023110e53b5517c1cce0eb88eb1d549af4b592f56ea1c7e89245c325977ee908180cce63506e98e460e7415f899c",
+  "address": "bc1qcs7up9kmg0swpwf6782u683jcm6lkkfdffjhuujgxuvmshkrdj2swjzm82",
+  "script_bytes": 2686,
+  "script_sha256": "c43dc096db43e0e0b93af1d5cd1e32c6f5fb592d4a657e72483719b85ec36c95"
  }
 ]

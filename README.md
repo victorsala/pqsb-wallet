@@ -2,12 +2,13 @@
 
 **A 100% post-quantum Bitcoin wallet, as an experiment.** Every address it gives is a SegWit vault from
 [PQSB](https://github.com/EspressoSystems/PQSB) by Espresso Systems, and every coin comes in and goes out through
-those vaults: not one ordinary address, not even for change. Regtest and signet only.
+those vaults: not one ordinary address, not even for change. On regtest, signet and mainnet.
 
 [Català](README.ca.md)
 
-> **Experimental.** Nobody has reviewed this code. It refuses mainnet, keeps the 12 words in clear in a file, and is
-> meant for learning and for feedback. Do not put coins of value behind it.
+> **Not audited. Put in only what you can afford to lose.** Nobody has reviewed this code, nor PQSB's design and code
+> it builds on, and the 12 words are kept in clear in a file on the machine that runs it. It runs on mainnet so that
+> you can play with real bitcoin: small amounts only. Learn it on signet first, where the coins are free.
 
 ## What it does
 
@@ -21,7 +22,7 @@ those vaults: not one ordinary address, not even for change. Regtest and signet 
 - **Checked before it is kept.** Each spend goes through PQSB's script model, Bitcoin Core's consensus library and the
   relay rules before the wallet saves it.
 - **A web page with no JavaScript**: totals, receive (with a QR code), send, every vault, a history grouped by day
-  with filters and the running balance. Preferences picks the network (regtest, signet), the language (English,
+  with filters and the running balance. Preferences picks the network (regtest, signet, mainnet), the language (English,
   Catalan) and the unit (sats, BTC), and logs out. And a command line.
 - **PQSB's own tools** can take over any vault: `lock-json` writes it in their format.
 
@@ -52,12 +53,28 @@ their own; `... exec wallet pqsbw-entrypoint scan` (or `receive`, `show N`, ...)
 The image builds Espresso's PQSB at a fixed commit, with its CPU solver and verifier, and Bitcoin Core 32.1 checked
 against its published hashes. It does not carry the PQSB files whose licence excludes them (see [NOTICE](NOTICE)).
 
+## Mainnet
+
+Mainnet is real bitcoin. Add it to the networks the page offers (`PQSBW_NETWORKS=signet,mainnet`); its pages carry a
+band that says the wallet is not audited, and a mainnet wallet is made or imported only after ticking a box that says
+so. The same 12 words give other vaults on each network.
+
+- It reads the chain from Blockstream's Esplora server (`https://blockstream.info/api`), and from mempool.space's
+  (`https://mempool.space/api`) when that one does not answer; or from your own node, which shows nothing to anyone.
+- Receive says what spending that vault will cost at today's fee rate. A spend is about 1,200 vB (more than an ordinary
+  one: the PQSB signature is long), so receive well above its fee, or it takes most of the coin.
+- Send signs, then shows the transaction: send it from the page, through the chain server, or copy its hex to your own
+  node. A vault is signed once, so pick the fee rate with care: it cannot be raised later.
+- PQSB spends are ordinary standard transactions: nodes relay them and miners mine them as they are, with no special
+  path to a miner.
+
 ## Where it reads the chain
 
 Each network reads the chain from one source, picked in Preferences on the page (or in the configuration):
 
-- **An Esplora server**, the default on signet: `https://mempool.space/signet/api`, and Blockstream's
-  (`https://blockstream.info/signet/api`) when that one does not answer. Or any other Esplora server, one you run
+- **An Esplora server**, the default on signet and mainnet. On signet `https://mempool.space/signet/api`, and
+  Blockstream's (`https://blockstream.info/signet/api`) when that one does not answer; on mainnet the other way
+  round (see [Mainnet](#mainnet)). Or any other Esplora server, one you run
   yourself included (a self-hosted mempool or esplora). Nothing to download, but the server sees the addresses of your
   vaults and your IP address, and you trust it for what it says is on the chain. It cannot move your coins: the wallet
   signs on your machine.
@@ -86,13 +103,13 @@ names), else a default. The full list is at the top of [pqsbw/config.py](pqsbw/c
 
 | variable | default | |
 |---|---|---|
-| `PQSBW_NETWORK` | `regtest` | `regtest` or `signet`: the network of the commands, and the one the page opens on |
+| `PQSBW_NETWORK` | `regtest` | `regtest`, `signet` or `mainnet`: the network of the commands, and the one the page opens on |
 | `PQSBW_NETWORKS` | the one of `PQSBW_NETWORK` | the networks the page offers, comma separated, each with its own wallet |
-| `PQSBW_CHAIN` | `esplora` on signet, `bitcoind` on regtest | where it reads the chain |
-| `PQSBW_ESPLORA` | `https://mempool.space/signet/api` on signet | the Esplora server |
+| `PQSBW_CHAIN` | `esplora` on signet and mainnet, `bitcoind` on regtest | where it reads the chain |
+| `PQSBW_ESPLORA` | `https://mempool.space/signet/api` on signet, `https://blockstream.info/api` on mainnet | the Esplora server |
 | `PQSBW_DATA` | `~/.local/share/pqsbw` | each network's wallet in a folder of its name |
 | `PQSBW_RPC`, `PQSBW_COOKIE` | `127.0.0.1` on the network's port; `~/<network>/<network>/.cookie`, else `~/.bitcoin/<network>/.cookie` | your node, for `bitcoind`; or `PQSBW_RPC_USER` and `PQSBW_RPC_PASSWORD` |
-| `PQSBW_PORT` | 8770 regtest, 8771 signet (the network the page opens on) | the page's port |
+| `PQSBW_PORT` | 8770 regtest, 8771 signet, 8772 mainnet (the network the page opens on) | the page's port |
 | `PQSBW_LISTEN` | `127.0.0.1` | the address the page listens on |
 | `PQSBW_HOSTS` | `127.0.0.1:<port>,localhost:<port>` | the host:port the browser writes; others are refused |
 | `PQSBW_LANG` | `en` | `en` or `ca`, until the visitor picks one in Preferences |
@@ -144,8 +161,8 @@ matters for a spend signed and not yet sent.
 
 ## Limits
 
-- Regtest and signet only. Before coins of value: the words out of plain files, a review of the derivation and of
-  the wallet, and spending vaults that were paid twice.
+- Not audited, on mainnet too. Before more than small amounts: the words out of plain files, a review of the
+  derivation and of the wallet, and spending vaults that were paid twice.
 - One coin per vault, and one spend per vault: PQSB's design, not a shortcut.
 - A fee of at least 1 sat/vB: a vault cannot be signed again with a higher fee.
 - The derivation is this project's own. Other wallets do not see these vaults.

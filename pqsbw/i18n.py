@@ -262,6 +262,18 @@ CA = {
     'Create the wallet': 'Crea la cartera',
     'See the words again': 'Torna a veure les paraules',
     'It is a test network, but practise as if it were real.': 'És una xarxa de proves, però practica-ho com si fos de debò.',
+    'This is real bitcoin: whoever has these words has the money.': 'Això és bitcoin de veritat: qui tingui aquestes paraules té els diners.',
+    'real bitcoin, with a wallet nobody has audited: only what you can afford to lose':
+        'bitcoin de veritat, amb una cartera que ningú no ha auditat: només el que et puguis permetre perdre',
+    'Real bitcoin. This wallet has not been audited: put in it only what you can afford to lose.':
+        'Bitcoin de veritat. Aquesta cartera no està auditada: posa-hi només el que et puguis permetre perdre.',
+    'I understand: this wallet has not been audited, its words are kept on this server, and I can lose what I put in it.':
+        'Ho entenc: aquesta cartera no està auditada, les paraules es guarden en aquest servidor, i puc perdre el que hi posi.',
+    'Tick the box first: this wallet has not been audited.': 'Primer marca la casella: aquesta cartera no està auditada.',
+    'Spending this vault will cost about {fee} at today’s {rate} sat/vB ({vb} vB): receive well above that, or the fee takes most of it.':
+        "Gastar aquest vault costarà uns {fee} a {rate} sat/vB, el preu d'avui ({vb} vB): rep-hi força més, o la comissió se'n quedarà la major part.",
+    'The server gives no estimate: write a fee rate (mempool.space shows today’s).':
+        "El servidor no dona cap estimació: escriu una comissió (mempool.space mostra la d'avui).",
     '<b>1. Write down the 12 words</b> by hand, in order, and keep them away from the computer. Whoever has them has '
     'the money, and without them it cannot be recovered.':
         "<b>1. Apunta les 12 paraules</b> a mà, en ordre, i guarda-les fora de l'ordinador. Qui les tingui té els "

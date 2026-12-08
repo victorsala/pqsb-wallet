@@ -1,6 +1,7 @@
-# pqsb-wallet on signet, at http://127.0.0.1:8771 on this machine only. It reads the chain from mempool.space's Esplora
-# server (Blockstream's when that one does not answer): nothing to download. Preferences, on the page, can point it at
-# another server or at a node of your own.
+# pqsb-wallet on signet and mainnet, at http://127.0.0.1:8771 on this machine only. It reads the chain from public
+# Esplora servers (signet: mempool.space; mainnet: Blockstream's), nothing to download; Preferences, on the page, can
+# point it at another server or at a node of your own. Mainnet is real bitcoin and this wallet is not audited: put in
+# only what you can afford to lose.
 #     docker compose -f docker/compose.yaml up -d --build
 #     docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint url     # the address to open, with its token
 # With your own signet node, in a container too: add -f docker/compose.node.yaml (it takes hours and ~7 GB to sync).
@@ -8,14 +9,14 @@ name: pqsb-wallet
 
 services:
   wallet:
-    image: pqsb-wallet:0.6.1
+    image: pqsb-wallet:0.7.0
     build:
       context: ..
       dockerfile: docker/Dockerfile
     command: ["serve"]
     environment:
       PQSBW_NETWORK: signet
-      PQSBW_NETWORKS: signet                         # the networks the page offers (regtest needs a node of its own)
+      PQSBW_NETWORKS: signet,mainnet                 # the networks the page offers (regtest needs a node of its own)
       PQSBW_PORT: "8771"
       PQSBW_HOSTS: "127.0.0.1:8771,localhost:8771"   # as the browser writes it: change both if you change the port
       PQSBW_LANG: en                                 # or ca

@@ -71,7 +71,11 @@ test in `test_regtest` (the wallet) or `test_web` (the page). In the container: 
 - **One coin per vault.** A vault paid twice shows "Paid twice" and this version does not spend it.
 - **A fee of at least 1 sat/vB**, even where Bitcoin Core would relay less: a vault cannot be signed again with a
   higher fee.
-- **Only regtest and signet** (`pqsbw/config.py`, `Wallet`). Coins of value need work this version has not had.
+- **Mainnet is real money, and nothing here is audited.** Every mainnet page says so (`RISK` in `pqsbw/web.py`), and
+  a mainnet wallet is made or imported only after its box is ticked (`_risk_ok`, checked by the server, not only by
+  the browser). Keep both. Test anything that signs on regtest and signet, never on mainnet.
+- **`mainnet` here, `main` in PQSB's code**: `config.qsb2_network()` translates it wherever a network name reaches
+  qsb2 (addresses, lock files). The derivation uses `mainnet`, and that is frozen.
 
 ## How it works inside
 
