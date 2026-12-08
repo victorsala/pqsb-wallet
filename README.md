@@ -2,7 +2,7 @@
 
 **A simple, post-quantum protected Bitcoin wallet—usable today.** 
 
-Every sat comes into a SegWit vault from[PQSB](https://github.com/EspressoSystems/PQSB) (Practical Quantum Safe Bitcoin) by Espresso Systems, rests there and leaves from it, and the change goes to a new vault. Not a single ordinary address.
+Every sat comes into a SegWit vault from [PQSB](https://github.com/EspressoSystems/PQSB) (Practical Quantum Safe Bitcoin) by Espresso Systems, rests there and leaves from it, and the change goes to a new vault. Not a single ordinary address.
 
 Because it uses SegWit PQSB (`p2wsh-tags`, level 80), its spends fit the standard P2WSH relay limits: no soft fork is needed, and Bitcoin nodes relay and validate them today, on regtest, signet and mainnet.
 
@@ -21,7 +21,7 @@ Because it uses SegWit PQSB (`p2wsh-tags`, level 80), its spends fit the standar
 
 ## How it works today
 
-Most post-quantum proposals for Bitcoin need protocol changes that are years away. `pqsb-wallet` uses **SegWit PQSB**, which builds each vault as a standard 2,686-byte P2WSH script that fits today's relay limits: no consensuschange needed. PQSB's paper and code explain the construction and why it is quantum safe.
+Most post-quantum proposals for Bitcoin need protocol changes that are years away. `pqsb-wallet` uses **SegWit PQSB**, which builds each vault as a standard 2,686-byte P2WSH script that fits today's relay limits: no consensus change needed. PQSB's paper and code explain the construction and why it is quantum safe.
 
 At level 80, PQSB's analysis puts forging a spend at about 2^80 classical work, while signing takes about 2^27.5 expected tries (some 185 million): a few seconds on a recent laptop or on four x86 cores with the SHA extensions, by Espresso's figures. Spends of earlier SegWit PQSB locks have been mined on mainnet; spends of this wallet's lock, the one with tags, have been mined on signet, whose relay rules are the same.
 

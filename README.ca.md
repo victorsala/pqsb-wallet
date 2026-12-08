@@ -2,7 +2,7 @@
 
 **Una cartera de Bitcoin senzilla i protegida contra els ordinadors quàntics, que es pot fer servir avui.** 
 
-Cada satentra en un vault SegWit de [PQSB](https://github.com/EspressoSystems/PQSB) (Practical Quantum Safe Bitcoin) d'Espresso Systems, s'hi queda i en surt, i el canvi va a un vault nou. Ni una sola adreça normal.
+Cada sat entra en un vault SegWit de [PQSB](https://github.com/EspressoSystems/PQSB) (Practical Quantum Safe Bitcoin) d'Espresso Systems, s'hi queda i en surt, i el canvi va a un vault nou. Ni una sola adreça normal.
 
 Com que fa servir SegWit PQSB (`p2wsh-tags`, nivell 80), les seves despeses caben dins els límits estàndard de retransmissió de P2WSH: no cal cap soft fork, i els nodes de Bitcoin les retransmeten i les validen avui mateix, a regtest, signet i mainnet.
 
