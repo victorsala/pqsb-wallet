@@ -1,6 +1,7 @@
 # pqsb-wallet
 
 **A simple, post-quantum protected Bitcoin wallet—usable today.** 
+
 Every sat comes into a SegWit vault from[PQSB](https://github.com/EspressoSystems/PQSB) (Practical Quantum Safe Bitcoin) by Espresso Systems, rests there and leaves from it, and the change goes to a new vault. Not a single ordinary address.
 
 Because it uses SegWit PQSB (`p2wsh-tags`, level 80), its spends fit the standard P2WSH relay limits: no soft fork is needed, and Bitcoin nodes relay and validate them today, on regtest, signet and mainnet.
