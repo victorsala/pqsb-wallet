@@ -1,5 +1,13 @@
 # Changes
 
+## 0.6.1
+
+- A chain server on another network is refused before it is kept: the wallet asks it for block 0, which differs
+  between mainnet, testnet, signet and regtest. Before, a mainnet server named for signet was kept, and every page
+  then failed.
+- The Esplora field offers the network's public servers (no script: an HTML list), and starts with the default one.
+- When the chain source fails, the error page links to where it is changed.
+
 ## 0.6.0
 
 - No node to download: on signet the wallet reads the chain from an Esplora server, mempool.space by default and

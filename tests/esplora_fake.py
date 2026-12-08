@@ -65,6 +65,8 @@ class FakeEsplora:
         parts = path.strip('/').split('/')
         if parts == ['blocks', 'tip', 'height']:
             return 200, str(self.node.tip()), 'text/plain'
+        if len(parts) == 2 and parts[0] == 'block-height' and parts[1].isdigit():
+            return 200, self.node.call('getblockhash', int(parts[1])), 'text/plain'
         if parts == ['fee-estimates']:
             return 200, json.dumps({'1': 3.5, '6': 2.0, '144': 1.0}), 'application/json'
         if len(parts) == 3 and parts[0] == 'tx' and parts[2] == 'hex':

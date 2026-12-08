@@ -204,9 +204,12 @@ CA = {
     'Log out of this browser. To come back you will need the address with the token again.':
         "Tanca la sessió en aquest navegador. Per tornar-hi necessitaràs un altre cop l'adreça amb el token.",
     'Log out': 'Tanca la sessió',
-    'Connected: it reads the chain from {where}.': 'Connectada: llegeix la cadena de {where}.',
+    'Connected: it reads the chain from {where}.': 'Connectada: ara llegeix la cadena des de: {where}.',
     'Chain server': 'Servidor de la cadena',
-    'It reads the {net} chain from {where}.': 'Llegeix la cadena de {net} de {where}.',
+    'It reads the {net} chain from {where}.': 'Llegeix la cadena de {net} des de: {where}.',
+    'That server is on {on}, not on {net}, so nothing changed.': "Aquest servidor és de {on}, no de {net}, i no s'ha canviat res.",
+    'another chain': 'una altra cadena',
+    'Where it reads the chain is changed in Preferences.': "D'on llegeix la cadena es canvia a Preferències.",
     'The default': 'El de per defecte',
     'An Esplora server': 'Un servidor Esplora',
     'mempool.space, Blockstream or one of your own; nothing to download':

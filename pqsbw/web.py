@@ -30,6 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import VERSION, bip39
 from . import chain
 from .chain import ChainError
+from .config import BACKUP_ESPLORA, DEFAULT_ESPLORA
 from .i18n import (LANGS, UNITS, amount, amount_input, amount_n, count, day_label, lang, num, parse_amount, plural,
                    set_lang, set_unit, short_when, t, unit, unit_code)
 from .wallet import Wallet, WalletError, _write_private, payments_of
@@ -264,8 +265,13 @@ class Handler(BaseHTTPRequestHandler):
                + (f'<a class="back" href="/">{e(t("← Home"))}</a>' if back else ''))
         self._html(code, title, top + body)
 
-    def _error(self, msg, code=400):
-        self._page(t('Error'), f'<h1>{e(t("Could not do it"))}</h1><p class="note">{e(msg)}</p>', code)
+    def _error(self, msg, code=400, more=''):
+        self._page(t('Error'), f'<h1>{e(t("Could not do it"))}</h1><p class="note">{e(msg)}</p>{more}', code)
+
+    def _chain_error(self, x):
+        """The chain source failed: say so, and where it is changed."""
+        self._error(str(x), more=f'<p class="mut"><a href="/preferences#chain">'
+                                 f'{e(t("Where it reads the chain is changed in Preferences."))}</a></p>')
 
     def _form(self):
         n = int(self.headers.get('Content-Length', 0) or 0)
@@ -328,7 +334,9 @@ class Handler(BaseHTTPRequestHandler):
                 if p.startswith('/lock/') and p[6:].isdigit():
                     return self.page_lock(int(p[6:]))
             self._send(404, 'not found', 'text/plain')
-        except (WalletError, ChainError, ValueError) as x:
+        except ChainError as x:
+            self._chain_error(x)
+        except (WalletError, ValueError) as x:
             self._error(str(x))
         except Exception:
             traceback.print_exc()
@@ -391,7 +399,9 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 self.app.lock.release()
             self._send(404, 'not found', 'text/plain')
-        except (WalletError, ChainError, ValueError) as x:
+        except ChainError as x:
+            self._chain_error(x)
+        except (WalletError, ValueError) as x:
             self._error(str(x))
         except Exception:
             traceback.print_exc()
@@ -439,7 +449,7 @@ class Handler(BaseHTTPRequestHandler):
     def _chain_form(self, typed):
         """Where this network's wallet reads the chain, and a form to change it (when the page may)."""
         a = self.app
-        head = (f'<h2>{e(t("Chain server"))}</h2><p class="mut">'
+        head = (f'<h2 id="chain">{e(t("Chain server"))}</h2><p class="mut">'
                 f'{e(t("It reads the {net} chain from {where}.", net=a.network, where=a.node.describe()))}</p>')
         if not a.default:
             return head
@@ -454,15 +464,19 @@ class Handler(BaseHTTPRequestHandler):
             return (f'<label class="pick"><input type="radio" name="chain" value="{v}"{" checked" if v == kind else ""}>'
                     f'<span class="t">{e(shown)}</span><span class="d">{e(about)}</span></label>')
 
-        def field(name, label, kind_='text', value=''):
+        def field(name, label, kind_='text', value='', more=''):
             return (f'<label class="f">{e(label)}</label><input type="{kind_}" name="{name}" value="{e(value)}" '
-                    f'autocomplete="off" spellcheck="false">')
+                    f'autocomplete="off" spellcheck="false"{more}>')
         pick = typed or own
+        public = [u for u in (DEFAULT_ESPLORA.get(a.network), BACKUP_ESPLORA.get(a.network)) if u]
+        servers = ('<datalist id="esplora-servers">' + ''.join(f'<option value="{e(u)}">' for u in public)
+                   + '</datalist>' if public else '')    # the browser offers them in the field, no script needed
         return (head + f'<form method="post" action="/preferences/chain">{self._csrf()}'
                 + opt('default', t('The default'), default)
                 + opt('esplora', t('An Esplora server'), t('mempool.space, Blockstream or one of your own; nothing to download'))
                 + opt('bitcoind', t('Your own Bitcoin Core node'), t('with -blockfilterindex=1, and a user and password (rpcauth)'))
-                + '<div class="card">' + field('esplora', t('Esplora server'), 'url', pick.get('esplora', ''))
+                + '<div class="card">' + field('esplora', t('Esplora server'), 'url', pick.get('esplora') or (public[:1] or [''])[0],
+                                               ' list="esplora-servers"' if public else '') + servers
                 + field('rpc', t('Bitcoin Core: address'), 'url', pick.get('rpc', '')) + field('rpc_user', t('Bitcoin Core: user'), 'text', pick.get('rpc_user', ''))
                 + field('rpc_password', t('Bitcoin Core: password'), 'password')
                 + f'<p class="hint">{e(t("A public server sees the addresses of your vaults and your IP address, and you trust it for what it says is on the chain. Your own node shows nothing to anyone."))}</p></div>'
@@ -489,8 +503,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             node = chain.source(a.network, **own) if own else a.default()
             node.tip()
+            on = chain.network_of(node)
         except ChainError as x:
             return self.page_prefs(error=t('Could not connect, so nothing changed: {why}', why=str(x)),
+                                   typed={k: v for k, v in f.items() if k != 'rpc_password'})
+        if on != a.network:                 # a mainnet server named for signet, say: its answers would be of no use
+            return self.page_prefs(error=t('That server is on {on}, not on {net}, so nothing changed.',
+                                           on=on or t('another chain'), net=a.network),
                                    typed={k: v for k, v in f.items() if k != 'rpc_password'})
         path = os.path.join(a.dir, 'config.json')
         if own:

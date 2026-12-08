@@ -4,7 +4,7 @@
 # published: the wallet reaches it inside the compose network, with the cookie from the shared volume.
 services:
   signet:
-    image: pqsb-wallet:0.6.0
+    image: pqsb-wallet:0.6.1
     command: ["bitcoind"]
     volumes:
       - signet:/bitcoin

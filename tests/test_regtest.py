@@ -9,7 +9,7 @@ import shutil
 import tempfile
 
 from pqsbw import bip39
-from pqsbw.chain import Bitcoind, ChainError, Esplora, Failover
+from pqsbw.chain import Bitcoind, ChainError, Esplora, Failover, network_of
 from pqsbw.wallet import Wallet, WalletError
 from qsb2 import p2wsh_tags
 
@@ -227,6 +227,7 @@ def main():
                 raise AssertionError('read a server that is not there')
             except ChainError as x:
                 assert 'cannot reach the Esplora server' in str(x), x
+            assert network_of(ex) == network_of(node) == 'regtest'      # block 0 says which chain a source is on
             fo = Failover(Esplora('http://127.0.0.1:9', 'regtest'), ex)    # the first does not answer: the backup does
             assert fo.tip() == node.tip() and norm(fo.history(spks, w.birth)) == norm(node.history(spks, w.birth))
             try:                                            # a refusal is an answer: not passed to the backup

@@ -240,6 +240,19 @@ def main():
             assert not os.path.exists(os.path.join(d, 'config.json')) and app.node is node
             body = c.post('/preferences/chain', {'chain': 'bitcoind', 'rpc': 'http://127.0.0.1:9', 'rpc_user': '', 'rpc_password': 'x'})[2]
             assert 'needs its address' in body and app.node is node, body
+            app.network = 'signet'          # a regtest server named for signet: refused, nothing changes
+            code, _, body = c.post('/preferences/chain', {'chain': 'esplora', 'esplora': fake.url})
+            assert code == 200 and 'That server is on regtest, not on signet, so nothing changed' in body, body
+            assert not os.path.exists(os.path.join(d, 'config.json')) and app.node is node
+            assert 'list="esplora-servers"' in body and '<option value="https://blockstream.info/signet/api">' in body, body
+            body = c.get('/preferences')[2]     # the network's public server, written in the field
+            assert 'name="esplora" value="https://mempool.space/signet/api"' in body, body
+            app.network = 'regtest'
+            assert 'esplora-servers' not in c.get('/preferences')[2]     # regtest has no public server
+            app.use(Esplora('http://127.0.0.1:9', 'regtest'))           # a source that fails: the page says where to change it
+            code, _, body = c.get('/')
+            assert code == 400 and 'cannot reach the Esplora server' in body and 'href="/preferences#chain"' in body, (code, body)
+            app.use(node)
             code, where, _ = c.post('/preferences/chain', {'chain': 'esplora', 'esplora': fake.url})
             assert (code, where) == (303, '/preferences?done=chain'), (code, where)
             assert isinstance(app.node, Esplora) and app.w.node is app.node

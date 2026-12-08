@@ -6,7 +6,7 @@ import os
 import sys
 
 from . import VERSION, bip39
-from .chain import Bitcoind, ChainError, Esplora, connect, default_source
+from .chain import Bitcoind, ChainError, Esplora, connect, default_source, network_of
 from .config import NETWORKS, Config, ConfigError
 from .wallet import Wallet, WalletError, _write_private, payments_of
 
@@ -31,14 +31,19 @@ def sats(v):
 
 def cmd_init(a):
     d = _datadir(a)
+    c = Config(a.network)
+    named = (Esplora(a.esplora, a.network) if a.esplora else
+             Bitcoind(a.rpc or c.rpc, cookie=a.cookie or c.cookie) if a.rpc or a.cookie else None)
+    if named is not None:                       # a source on another chain (mainnet for signet, say) is of no use
+        on = network_of(named)
+        if on != a.network:
+            raise ChainError(f'{named.describe()} is on {on or "another chain"}, not on {a.network}')
     if a.restore:
         phrase = getpass.getpass('12 words: ') if sys.stdin.isatty() else sys.stdin.readline()
         birth = a.birth or 0                    # from the first block, unless you know when it was made
     else:
         phrase = bip39.new_phrase()
-        c = Config(a.network)
-        node = (Esplora(a.esplora, a.network) if a.esplora else
-                Bitcoind(a.rpc or c.rpc, cookie=a.cookie or c.cookie) if a.rpc or a.cookie else _node(d, a.network))
+        node = named or _node(d, a.network)
         birth = a.birth if a.birth is not None else node.tip()
     Wallet.create(d, a.network, phrase, birth=birth, restore=a.restore)
     own = ({'chain': 'esplora', 'esplora': a.esplora} if a.esplora else
