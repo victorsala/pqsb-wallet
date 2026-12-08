@@ -1,0 +1,35 @@
+# Changes
+
+## 0.5.0
+
+- One page for every network of the config (`networks`, `PQSBW_NETWORKS`), on one port: each network keeps its own
+  wallet, folder and node. The URL with the token is now in the data folder itself (`$PQSBW_DATA/web-url.txt`).
+- Preferences, at the top of every page, in place of the language link and "Close": the network, the language, the
+  unit (sats or BTC), logging out of the browser, and the way to close the wallet.
+- Amounts in sats or BTC everywhere, the send form included; the wallet still counts in sats, and fees stay in sat/vB.
+- A note while the node is still syncing; a clear error when the node has written no cookie yet.
+
+## 0.4.0
+
+- Configuration from the environment or a TOML file (`pqsbw/config.py`): data folder, node, PQSB path, page address,
+  hosts and language. No paths of one machine left in the code.
+- The page in English and Catalan, with a link at the top to switch (a cookie, no JavaScript). The code, the URLs and
+  the statuses in English.
+- Regtest and signet only: every other network is refused.
+- The derivation `pqsb-wallet/v1` frozen with test vectors (`docs/DERIVATION.md`, `tests/vectors.json`).
+- A container image and a compose file (`docker/`): a signet node and the wallet.
+- MIT license; `NOTICE` for what comes from Espresso Systems' PQSB.
+
+## 0.3.0
+
+- A new wallet (12 words, three typed back) and importing words from the page; "Close" takes the wallet off the server.
+- Restoring takes every spend already on the chain as the wallet's own.
+- A new history: grouped by day, filters, rows that open in place, the balance after each movement.
+
+## 0.2.0
+
+- Signet. A new page: totals, big buttons, sending to several addresses, QR codes. Restoring rebuilds spends with change.
+
+## 0.1.0
+
+- Regtest: vaults from 12 words, receiving, balances, one spend per vault, a command line and a first page.

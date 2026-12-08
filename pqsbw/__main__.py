@@ -1,0 +1,190 @@
+"""python3 -m pqsbw COMMAND: the wallet from the command line. `python3 -m pqsbw -h` lists the commands."""
+import argparse
+import getpass
+import json
+import os
+import sys
+
+from . import VERSION, bip39
+from .chain import Bitcoind, ChainError
+from .config import NETWORKS, Config, ConfigError
+from .wallet import Wallet, WalletError, _write_private, payments_of
+
+
+def _datadir(a):
+    return a.datadir or Config(a.network).datadir
+
+
+def _node(datadir, network):
+    """The node of the wallet's own config.json, if it has one, else the one of pqsbw/config.py."""
+    c = Config(network)
+    path = os.path.join(datadir, 'config.json')
+    own = json.load(open(path)) if os.path.exists(path) else {}
+    if own:
+        return Bitcoind(own.get('rpc', c.rpc), cookie=own.get('cookie', c.cookie))
+    return Bitcoind(c.rpc, cookie=c.cookie, user=c.rpc_user, password=c.rpc_password)
+
+
+def _wallet(a):
+    d = _datadir(a)
+    return Wallet(d, _node(d, a.network))
+
+
+def sats(v):
+    return f'{v:,}'.replace(',', '.')
+
+
+def cmd_init(a):
+    d = _datadir(a)
+    if a.restore:
+        phrase = getpass.getpass('12 words: ') if sys.stdin.isatty() else sys.stdin.readline()
+        birth = a.birth or 0                    # from the first block, unless you know when it was made
+    else:
+        phrase = bip39.new_phrase()
+        c = Config(a.network)
+        node = Bitcoind(a.rpc or c.rpc, cookie=a.cookie or c.cookie) if a.rpc or a.cookie else _node(d, a.network)
+        birth = a.birth if a.birth is not None else node.tip()
+    Wallet.create(d, a.network, phrase, birth=birth, restore=a.restore)
+    if a.rpc or a.cookie:
+        _write_private(os.path.join(d, 'config.json'), json.dumps({k: v for k, v in (('rpc', a.rpc), ('cookie', a.cookie)) if v}) + '\n')
+    print(f'wallet made in {d} ({a.network}), its coins read from block {birth:,}')
+    if not a.restore:
+        print('the 12 words (a test network):', bip39.normalize(phrase))
+
+
+def cmd_scan(a):
+    w = _wallet(a)
+    s = w.scan()
+    print(f"height {s['tip']}, {s['scanned']} vaults scanned, {len(s['vaults'])} shown")
+    for v in s['vaults']:
+        extra = f"  -> {v['record']['txid'][:16]}…" if v['record'] else ''
+        print(f"  vault {v['index']:>4}  {v['status']:<9}  {sats(v['confirmed']):>14}  {sats(v['incoming']) if v['incoming'] else '':>12}  "
+              f"{v['address']}{extra}")
+    t = s['total']
+    print(f"total: {sats(t['confirmed'])} sats confirmed, {sats(t['incoming'])} incoming, {sats(t['outgoing'])} outgoing")
+
+
+def cmd_receive(a):
+    i, addr = _wallet(a).receive(new=a.new)
+    print(f'vault {i}: {addr}')
+
+
+def cmd_show(a):
+    w = _wallet(a)
+    v = w.vault(a.vault)
+    print(f"vault {v['index']}: {v['address']}  {v['status']}")
+    for c in v['coins']:
+        print(f"  in   {c['txid']}:{c['vout']}  {sats(c['value'])} sats  "
+              f"{'height ' + str(c['height']) if c['height'] is not None else 'mempool'}")
+        if c['spent_by']:
+            print(f"  out  {c['spent_by']}  {'height ' + str(c['spent_height']) if c['spent_height'] is not None else 'mempool'}")
+    r = v['record']
+    if r:
+        print(f"  signed spend {r['txid']}: fee {sats(r['fee'])}, change {sats(r['change'])} to vault {r['change_vault']}, "
+              f"{r['vsize']:,} vB")
+        for o in payments_of(r):
+            print(f"    paid {sats(o['amount'])} to {o['to']}")
+
+
+def _pays(items):
+    if len(items) % 2:
+        sys.exit('give pairs: ADDRESS SATS (SATS can be all, for what is left)')
+    return [(items[k], None if items[k + 1] == 'all' else int(items[k + 1])) for k in range(0, len(items), 2)]
+
+
+def cmd_send(a):
+    w = _wallet(a)
+    pays = _pays(a.pays)
+    p = w.plan(a.vault, pays, a.fee_rate)
+    for o in p['payments']:
+        print(f"  pay {sats(o['amount'])} to {o['to']}")
+    print(f"vault {a.vault}: fee {sats(p['fee'])} ({p['fee_rate']:g} sat/vB), change {sats(p['change'])}"
+          f"{' to a new vault' if p['change'] else ''}")
+    if not a.yes:
+        if input('sign it? a vault is signed once, ever [y/N] ').strip().lower() not in ('y', 's', 'yes', 'si', 'sí'):
+            sys.exit('not signed')
+    r = w.spend(a.vault, pays, a.fee_rate, log=print)
+    print(f"signed {r['txid']}: {r['vsize']:,} vB, {r['tries']:,} tries in {r['seconds']} s; written to vaults/{a.vault}.json")
+    if r['change_vault'] is not None:
+        print(f"change: {sats(r['change'])} sats to vault {r['change_vault']}, {w.address(r['change_vault'])}")
+
+
+def cmd_hex(a):
+    r = _wallet(a).record(a.vault)
+    if not r:
+        sys.exit(f'vault {a.vault} has no signed spend')
+    print(r['hex'])
+
+
+def cmd_broadcast(a):
+    print('broadcast', _wallet(a).broadcast(a.vault))
+
+
+def cmd_lock_json(a):
+    w = _wallet(a)
+    if os.path.lexists(a.out):
+        sys.exit(f'{a.out} is already there')
+    _write_private(os.path.abspath(a.out), json.dumps(w.lock_json(a.vault), indent=1) + '\n', new=True)
+    print(f'{a.out}: vault {a.vault} as a lock.json of PQSB (600). Its contents are secret.')
+
+
+def cmd_serve(a):
+    """One page for every network of the config (only --network with --datadir), opening on --network."""
+    from . import web
+    c = Config(a.network)
+    if a.datadir:
+        wallets, url_file = [(a.network, a.datadir, _node(a.datadir, a.network))], os.path.join(a.datadir, 'web-url.txt')
+    else:
+        wallets = [(n, Config(n).datadir, _node(Config(n).datadir, n)) for n in c.networks]
+        url_file = os.path.join(c.data, 'web-url.txt')
+    web.serve(wallets, a.port or c.port, url_file, listen=c.listen, hosts=c.hosts, lang=c.lang)
+
+
+def cmd_dev(a):
+    if a.network != 'regtest':
+        sys.exit('dev is for regtest only')
+    node = _node(_datadir(a), a.network)
+    if a.what == 'fund':
+        addr, amount = a.args
+        print(node.call('sendtoaddress', addr, f'{int(amount) / 1e8:.8f}', wallet='faucet'))
+    elif a.what == 'mine':
+        n = int(a.args[0]) if a.args else 1
+        node.call('generatetoaddress', n, node.call('getnewaddress', wallet='faucet'), wallet='faucet')
+        print('height', node.tip())
+    elif a.what == 'address':
+        print(node.call('getnewaddress', wallet='faucet'))
+
+
+def main():
+    p = argparse.ArgumentParser(prog='pqsbw', description=f'a PQSB wallet, {VERSION}')
+    p.add_argument('--network', default=os.environ.get('PQSBW_NETWORK', 'regtest'), choices=NETWORKS)
+    p.add_argument('--datadir')
+    sub = p.add_subparsers(dest='cmd', required=True)
+    s = sub.add_parser('init', help='make a wallet: new 12 words, or --restore yours')
+    s.add_argument('--restore', action='store_true')
+    s.add_argument('--rpc'); s.add_argument('--cookie')
+    s.add_argument('--birth', type=int, help='the first block to read (new words: the tip now; restored: 0)')
+    s.set_defaults(f=cmd_init)
+    sub.add_parser('scan', help='every vault, its coins and its status').set_defaults(f=cmd_scan)
+    s = sub.add_parser('receive', help='an address to be paid at'); s.add_argument('--new', action='store_true'); s.set_defaults(f=cmd_receive)
+    s = sub.add_parser('show', help='one vault'); s.add_argument('vault', type=int); s.set_defaults(f=cmd_show)
+    s = sub.add_parser('send', help='sign the one spend of a vault: send N ADDRESS SATS [ADDRESS SATS ...]')
+    s.add_argument('vault', type=int); s.add_argument('pays', nargs='+', help='ADDRESS SATS pairs; SATS all takes what is left')
+    s.add_argument('--fee-rate', type=float); s.add_argument('--yes', action='store_true')
+    s.set_defaults(f=cmd_send)
+    s = sub.add_parser('hex', help='the signed spend of a vault, as hex'); s.add_argument('vault', type=int); s.set_defaults(f=cmd_hex)
+    s = sub.add_parser('broadcast', help='send it (regtest and signet)'); s.add_argument('vault', type=int); s.set_defaults(f=cmd_broadcast)
+    s = sub.add_parser('lock-json', help="a vault as PQSB's lock.json, written 600")
+    s.add_argument('vault', type=int); s.add_argument('out'); s.set_defaults(f=cmd_lock_json)
+    s = sub.add_parser('serve', help='the web page'); s.add_argument('--port', type=int); s.set_defaults(f=cmd_serve)
+    s = sub.add_parser('dev', help='regtest: fund ADDR SATS, mine [N], address')
+    s.add_argument('what', choices=('fund', 'mine', 'address')); s.add_argument('args', nargs='*'); s.set_defaults(f=cmd_dev)
+    a = p.parse_args()
+    try:
+        a.f(a)
+    except (WalletError, ChainError, ConfigError, ValueError) as e:
+        sys.exit(f'error: {e}')
+
+
+if __name__ == '__main__':
+    main()

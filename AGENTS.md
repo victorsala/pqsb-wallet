@@ -1,0 +1,86 @@
+# Working on pqsb-wallet
+
+For anyone changing this code, people and AI agents alike. Read it whole before you change anything; `README.md` is
+the user's side and `docs/DERIVATION.md` the one part that can never change.
+
+## What it is
+
+A minimal Bitcoin wallet in which every address is a SegWit PQSB vault (`p2wsh-tags`, level 80, from Espresso
+Systems' [PQSB](https://github.com/EspressoSystems/PQSB)). Thousands of vaults come from 12 BIP39 words; balances,
+history and the wallet's own spends are read back from the chain. A web page with no JavaScript, in English and
+Catalan, and a command line. Regtest and signet only: the code refuses every other network.
+
+## Layout
+
+| path | what it does |
+|---|---|
+| `pqsbw/config.py` | where the files are, which node, how the page is served: environment, then a TOML file, then defaults |
+| `pqsbw/bip39.py` | the 12 words, their checksum, the seed |
+| `pqsbw/derive.py` | vault `n` from the seed (`docs/DERIVATION.md`); frozen |
+| `pqsbw/chain.py` | Bitcoin Core over RPC: `scanblocks` (block filters), `getblock`, mempool, fee estimates |
+| `pqsbw/wallet.py` | vaults, statuses, totals, history, receiving, planning and signing a spend, restoring, closing |
+| `pqsbw/web.py` | the page: `Site` (port, token, hosts) serves one `App` a network (its wallet and node); `pqsbw/style.css` its only style sheet; `pqsbw/i18n.py` the Catalan of every text, and amounts in sats or BTC |
+| `pqsbw/__main__.py` | the command line (`python3 -m pqsbw --help`) |
+| `tests/` | `test_derive` (derivation and its frozen vectors), `test_regtest` (the whole wallet), `test_web` (the page) |
+| `tools/` | `regtest.sh` and `signet.sh`: a node for the wallet, started, stopped and spoken to (`cli`) |
+| `docker/` | the container image and a compose file: a signet node and the wallet |
+
+## Tests
+
+```bash
+tools/regtest.sh start             # a private regtest node with a faucet wallet
+python3 -m tests.test_derive
+python3 -m tests.test_regtest      # 1 to 2 minutes: real spends, solved by PQSB's solver
+python3 -m tests.test_web
+```
+
+The tests make new wallets in temporary folders and never touch a wallet in use. Every change of behaviour gets a
+test in `test_regtest` (the wallet) or `test_web` (the page). In the container: `docker compose run --rm wallet test`.
+
+## Rules for agents
+
+- Never print, log or paste the contents of `seed.json`, of a `lock.json`, or of `web-url.txt` (its token), nor the
+  words of any wallet, not even a test one. Never ask a user for their words or keys.
+- Never close ("Close the wallet") or delete a wallet that is in use. Try things on a temporary folder, as the tests do.
+- If something does not match this guide or a test fails, stop and say so: do not work around it.
+
+## Conventions
+
+- **English in the code**, names and comments included. Every text the page shows is written in English inside
+  `t()`, and gets its Catalan in `pqsbw/i18n.py` in the same change. A text with fields uses `{name}` and
+  `t(text, name=value)`; numbers go through `sats()` and `num()`, which write them the way each language does.
+- **Standard library only**, plus `qrcode` (optional, for the QR) and PQSB's `qsb2`. Ask before adding anything.
+- **No JavaScript.** The Content-Security-Policy allows none, and that is a decision, not an omission: rows open with
+  `<details>`, menus are lists of links, an id is copied by selecting it with one click (`user-select: all`).
+- **The page's defences:** the token cookie (named by port: `pqsbw_<port>`), the Host header against the configured
+  hosts, the Origin of every POST, a CSRF field. `Referrer-Policy: same-origin` is needed: with `no-referrer`
+  browsers send `Origin: null` and the forms fail. Everything written into the HTML goes through `e()`.
+- **Private files** are written with `_write_private` (atomic, mode 600), in folders of mode 700.
+- **Nothing from PQSB's explorer.** Espresso's licence leaves `explorer/`, `qsb2/scan.py`, `qsb2/rpc.py` and
+  `qsb2/esplora.py` outside the MIT licence, with no licence at all. The wallet must not import, run or ship them.
+
+## Invariants
+
+- **A vault is spent once.** A second signature of the same vault would reveal more of its openings. The spend is
+  written to `vaults/N.json` before it is shown, and `plan` and `spend` refuse a vault that has one.
+- **Close is refused while a spend is signed and not sent:** no restore could know it, and the vault would be
+  signed again.
+- **The derivation `pqsb-wallet/v1` never changes.** `tests/vectors.json` freezes it; a change that breaks the
+  vectors is a new scheme, not a fix. It does not use BIP32, so other wallets do not see these vaults.
+- **One coin per vault.** A vault paid twice shows "Paid twice" and this version does not spend it.
+- **A fee of at least 1 sat/vB**, even where Bitcoin Core would relay less: a vault cannot be signed again with a
+  higher fee.
+- **Only regtest and signet** (`pqsbw/config.py`, `Wallet`). Coins of value need work this version has not had.
+
+## How it works inside
+
+- **Reading the chain:** `history()` waits for the block filter index to reach the tip, and reads again if a block
+  arrives meanwhile. Without that, tests fail now and then right after mining.
+- **Pruned nodes:** the wallet reads from its birth block (`birth` in `seed.json`). On import, the first block cannot
+  be older than the oldest the node keeps.
+- **Restoring:** the first scan after importing the words takes every spend already on the chain as the wallet's own
+  (`adopt` in `state.json` until then), because only the words can sign a vault. Later, a spend this copy did not
+  sign counts as its own only if it leaves change at a new vault of the wallet; otherwise the vault shows "Spent
+  elsewhere".
+- **Amounts from Bitcoin Core** are `Decimal`: `int(value * 10**8)` for sats, never floats.
+- **Statuses** are English identifiers (`protected`, `signed`, ...); their names and meanings are in `web.STATUS`.

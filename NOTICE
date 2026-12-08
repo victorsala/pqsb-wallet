@@ -1,0 +1,19 @@
+pqsb-wallet builds on PQSB by Espresso Systems
+https://github.com/EspressoSystems/PQSB
+MIT License, Copyright (c) 2026 Espresso Systems (see the LICENSE file of that repository)
+
+The wallet imports PQSB's qsb2 package (the vault, its script model, the solver, the consensus check and the
+transaction code) from a copy of that repository, and runs its native solver and verifier. The vaults are PQSB's
+SegWit locks with tags (p2wsh_tags), level 80. The derivation from 12 words, the wallet and its page are this
+project's own work.
+
+Espresso's LICENSE leaves its explorer outside the MIT license (explorer/, qsb2/scan.py, qsb2/rpc.py,
+qsb2/esplora.py, and their tests and docs). This wallet does not import, run or include any of them, and the
+container image (docker/Dockerfile) deletes them from the copy it builds.
+
+Espresso Systems has not reviewed or endorsed this wallet.
+
+The container image also holds Bitcoin Core (MIT License, the Bitcoin Core developers) and the Rust crates the
+verifier is built from, each under its own license.
+
+pqsbw/english.txt is the English word list of BIP39 (https://github.com/bitcoin/bips, bip-0039).

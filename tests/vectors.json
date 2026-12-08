@@ -1,0 +1,74 @@
+[
+ {
+  "passphrase": "",
+  "network": "regtest",
+  "index": 0,
+  "vault_key": "0a201c9d704fdb4c45a12eb2ad2e80155b483a2fbd9f0d99c2bd0997b7fa193dbc258a6930c6fdceccdae4ea773afd0a0f4adcac9792ef8ec0667e572b8ae725",
+  "address": "bcrt1q8x9g6m5kx70ajgl6jpfsdspvu90gf66kq5uv406qxlfktw3yneysh96x5d",
+  "script_bytes": 2686,
+  "script_sha256": "398a8d6e96379fd923fa905306c02ce15e84eb560538cabf4037d365ba249e49"
+ },
+ {
+  "passphrase": "",
+  "network": "regtest",
+  "index": 1,
+  "vault_key": "bc1c1039d3d13f7e195891de43e234b956ee137e489193b1e58fdb071ba54cc107b2b674975f4fd86f75ff03a87929366e06da3e3f7199b9f3dd28263c8d499d",
+  "address": "bcrt1q2p6udt67dwxq6m6jpspm3lx4743lurynh5h9psa5wq6vcnman74s80fzq2",
+  "script_bytes": 2686,
+  "script_sha256": "5075c6af5e6b8c0d6f520c03b8fcd5f563fe0c93bd2e50c3b47034cc4f7d9fab"
+ },
+ {
+  "passphrase": "",
+  "network": "signet",
+  "index": 0,
+  "vault_key": "f53726588d6654df81f07b6f934ea04b173aeaf76bb71573003af172110815bf0e8c1d381d6896a52a848351d6b48b74913a2dc34f4535fbda75ae264ce9fbc4",
+  "address": "tb1qywxlhucupmpn87fhuwmfznemh49en0pj3h9h96cyf5ayh00se64qvckw0n",
+  "script_bytes": 2686,
+  "script_sha256": "238dfbf31c0ec333f937e3b6914f3bbd4b99bc328dcb72eb044d3a4bbdf0ceaa"
+ },
+ {
+  "passphrase": "",
+  "network": "signet",
+  "index": 1,
+  "vault_key": "e3b46ccf2e9938b8766abbcc9505f3548c808fb8d6f3522b7f6d62e61633d613c470f963ef5ed1e6502649b1fa1a5d4a0130854384c93b78beb0de3e2bdae2eb",
+  "address": "tb1qkqa69p8cdnl3lps0nmlasykmt7z8tt9z5flv0sczf32zjtr3qvfqgfedm9",
+  "script_bytes": 2686,
+  "script_sha256": "b03ba284f86cff1f860f9effd812db5f8475aca2a27ec7c3024c54292c710312"
+ },
+ {
+  "passphrase": "TREZOR",
+  "network": "regtest",
+  "index": 0,
+  "vault_key": "92cff8f0dddaa2a649ed0566d401800a80ddf6341c1f3f48f7d5d8f0d3a8c962e6721b48b63954a1bbb57b731086c0f11b1c444189486ef3e86425441d9a1e53",
+  "address": "bcrt1qxkal6t6f5kcdq9jm7lw63e80lc9hcngdr32gugsx9kyq98ny3kuq9frjpp",
+  "script_bytes": 2686,
+  "script_sha256": "35bbfd2f49a5b0d0165bf7dda8e4effe0b7c4d0d1c548e22062d88029e648db8"
+ },
+ {
+  "passphrase": "TREZOR",
+  "network": "regtest",
+  "index": 1,
+  "vault_key": "d77239c98e0f5555ca28803981af3dc214bbf199f4b86574c9eb4df571d4c2319651ad3cc669a6b49bbc126e1b26dc000ef0963bcb6bb5ff4c1495ce9c3e9fa9",
+  "address": "bcrt1qqjxw690k3emx6ww7e0w37tg8427z6q27xsq723ef56c2n6r8jles8xtpfk",
+  "script_bytes": 2686,
+  "script_sha256": "048ced15f68e766d39decbdd1f2d07aabc2d015e3401e54729a6b0a9e86797f3"
+ },
+ {
+  "passphrase": "TREZOR",
+  "network": "signet",
+  "index": 0,
+  "vault_key": "f6f5625727bab99b9e403f92200c6b9f03231469f827656549506665ae8224785cb02a504ae406732b1f1ab6a8f0554fd07c93a37aa7ec2ccca652aad5aac16a",
+  "address": "tb1q9lqamau383nqu39eje55agzckfw4pxput5f4qzvpyqksktmywetsxldaqw",
+  "script_bytes": 2686,
+  "script_sha256": "2fc1ddf7913c660e44b996694ea058b25d50983c5d13500981202d0b2f647657"
+ },
+ {
+  "passphrase": "TREZOR",
+  "network": "signet",
+  "index": 1,
+  "vault_key": "5a12cd03e87d0e16a95f06e19f570f0a1badb1d1655aec4238ac19c7b7f16f54cb56d926246f4cdeea5d6650b8bdd11b71c2ee4bce3791b39be47f8f3849d9ca",
+  "address": "tb1qpqnrzm9km952hxlc8jd6fq58j775xnjes0w30y4npxay2rl5ckkqypqh6v",
+  "script_bytes": 2686,
+  "script_sha256": "0826316cb6d968ab9bf83c9ba4828797bd434e5983dd1792b309ba450ff4c5ac"
+ }
+]

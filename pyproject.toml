@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pqsb-wallet"
+dynamic = ["version"]
+description = "A 100% post-quantum Bitcoin wallet on Espresso Systems' PQSB vaults (regtest and signet only)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "victorsala" }]
+classifiers = ["Development Status :: 3 - Alpha", "Programming Language :: Python :: 3"]
+dependencies = []          # qsb2 comes from a copy of Espresso's PQSB repository: see README.md, PQSB_APP
+
+[project.optional-dependencies]
+qr = ["qrcode"]
+
+[project.scripts]
+pqsbw = "pqsbw.__main__:main"
+
+[tool.setuptools]
+packages = ["pqsbw"]
+
+[tool.setuptools.package-data]
+pqsbw = ["style.css", "english.txt"]
+
+[tool.setuptools.dynamic]
+version = { attr = "pqsbw.VERSION" }

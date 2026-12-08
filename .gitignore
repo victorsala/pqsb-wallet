@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+# a wallet's files: never in the repository
+seed.json
+state.json
+web-url.txt
+vaults/
+vault-*.json
+lock*.json
+/config.toml
+.env
+# docker compose's local data
+/docker/data/

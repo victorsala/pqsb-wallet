@@ -1,0 +1,203 @@
+"""The whole wallet against the regtest node of tools/regtest.sh: python3 -m tests.test_regtest
+
+New 12 words in a temporary folder each run: receive, balances, the errors before signing, a spend with change, a spend
+of all, the one-spend rule, a vault paid twice, a vault paid after its spend, and a restore from the words alone."""
+import json
+import os
+import shutil
+import tempfile
+
+from pqsbw import bip39
+from pqsbw.chain import Bitcoind, ChainError
+from pqsbw.wallet import Wallet, WalletError
+from qsb2 import p2wsh_tags
+
+node = Bitcoind(os.environ.get('REGTEST_RPC', 'http://127.0.0.1:18443'),
+                cookie=os.environ.get('REGTEST_COOKIE') or
+                os.path.join(os.environ.get('REGTEST_DIR') or os.path.expanduser('~/regtest'), 'regtest', '.cookie'))
+
+
+def no_cookie():
+    """A node with no cookie yet (still starting) is a ChainError the page can show, not a crash."""
+    try:
+        Bitcoind('http://127.0.0.1:9', cookie='/nonexistent/.cookie').tip()
+    except ChainError as e:
+        assert 'is the node running?' in str(e), e
+    else:
+        raise AssertionError('read a cookie that is not there')
+
+
+def faucet(method, *params):
+    return node.call(method, *params, wallet='faucet')
+
+
+def fund(addr, value):
+    return faucet('sendtoaddress', addr, f'{value / 1e8:.8f}')
+
+
+def mine(n=1):
+    faucet('generatetoaddress', n, faucet('getnewaddress'))
+
+
+def refused(f, words):
+    try:
+        f()
+    except WalletError as e:
+        assert words in str(e), f'refused, but for another reason: {e}'
+        return
+    raise AssertionError(f'not refused: expected "{words}"')
+
+
+def status(w, i):
+    return w.vault(i)['status']
+
+
+def main():
+    no_cookie()
+    tmp = tempfile.mkdtemp(prefix='pqsbw-test-')
+    try:
+        phrase = bip39.new_phrase()
+        Wallet.create(os.path.join(tmp, 'a'), 'regtest', phrase)
+        w = Wallet(os.path.join(tmp, 'a'), node)
+        assert oct(os.stat(os.path.join(tmp, 'a', 'seed.json')).st_mode & 0o777) == '0o600'
+        assert oct(os.stat(os.path.join(tmp, 'a')).st_mode & 0o777) == '0o700'
+
+        # receive: a new vault once the last one is paid, the same one while it is not
+        i0, a0 = w.receive()
+        assert (i0, a0) == w.receive() and i0 == 0
+        fund(a0, 100_000)
+        i1, a1 = w.receive()
+        assert i1 == 1, i1
+        fund(a1, 50_000)
+        assert status(w, 0) == 'incoming'
+        refused(lambda: w.plan(0, [(faucet('getnewaddress'), 1000)]), 'needs a confirmation')
+        mine()
+        s = w.scan()
+        assert s['total'] == dict(confirmed=150_000, incoming=0, incoming_change=0, outgoing=0, with_balance=2, signed=0,
+                                  balance=150_000), s['total']
+        assert [v['status'] for v in s['vaults']] == ['protected', 'protected'], [v['status'] for v in s['vaults']]
+        print('receive and balances: ok')
+
+        # what is refused before any search
+        to = faucet('getnewaddress')
+        refused(lambda: w.plan(0, [('bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', 1000)]), 'not an address of regtest')
+        refused(lambda: w.plan(0, [('bcrt1qnotanaddress', 1000)]), 'not an address of regtest')
+        refused(lambda: w.plan(0, [(to, 100)]), 'under the dust limit')
+        refused(lambda: w.plan(0, [(to, 99_000)]), 'is more')
+        refused(lambda: w.plan(0, [(to, 1000)], fee_rate=0.5), 'under 1 sat/vB')
+        refused(lambda: w.plan(0, [(a0, 1000)]), 'this same vault')
+        refused(lambda: w.plan(0, [(to, 1000), (to, 2000)]), 'there twice')
+        refused(lambda: w.plan(0, [(to, None), (faucet('getnewaddress'), None)]), 'only one address')
+        refused(lambda: w.plan(0, []), 'no address')
+        refused(lambda: w.plan(5, [(to, 1000)]), 'holds nothing')
+        print('refusals before signing: ok')
+
+        # a spend to two addresses, with change to a new vault
+        to2 = faucet('getnewaddress')
+        r = w.spend(0, [(to, 30_000), (to2, 12_000)])
+        assert r['change'] == 100_000 - 42_000 - r['fee'] and r['change_vault'] == 2, r
+        assert [p['amount'] for p in r['payments']] == [30_000, 12_000] and r['amount'] == 42_000, r
+        assert r['fee'] >= r['vsize'], r
+        assert oct(os.stat(os.path.join(tmp, 'a', 'vaults', '0.json')).st_mode & 0o777) == '0o600'
+        assert status(w, 0) == 'signed'
+        i_free, _ = w.receive()
+        assert i_free not in (0, 2), i_free             # never the change of a spend signed but not broadcast
+        refused(lambda: w.spend(0, [(to, 1000)]), 'signed already')
+        assert w.scan()['history'][0]['state'] == 'signed'
+        w.broadcast(0)
+        assert status(w, 0) == 'outgoing' and status(w, 2) == 'incoming'
+        t = w.scan()['total']
+        assert t['outgoing'] == 42_000 + r['fee'] and t['incoming_change'] == r['change'], t
+        mine()
+        assert status(w, 0) == 'spent' and status(w, 2) == 'protected', (w.vault(0), w.vault(2), node.call('getrawmempool'))
+        refused(lambda: w.spend(0, [(to, 1000)]), 'signed already')
+        out = node.call('getrawtransaction', r['txid'], 1)['vout']
+        assert [(int(o['value'] * 10**8), o['scriptPubKey']['address']) for o in out[:2]] == [(30_000, to), (12_000, to2)], out
+        print(f"spend to two addresses with change: ok ({r['vsize']} vB, fee {r['fee']}, {r['tries']:,} tries in {r['seconds']} s)")
+
+        # a spend of all, with no change
+        r1 = w.spend(1, [(to, None)])
+        assert r1['change'] == 0 and r1['change_vault'] is None and r1['amount'] == 50_000 - r1['fee'], r1
+        w.broadcast(1)
+        mine()
+        assert status(w, 1) == 'spent'
+        print('spend of all: ok')
+
+        # a vault paid twice, and a vault paid after its spend
+        i3, a3 = w.receive()
+        assert i3 == i_free, (i3, i_free)
+        fund(a3, 20_000)
+        fund(a3, 21_000)
+        fund(a0, 5_000)
+        mine()
+        assert status(w, i3) == 'repeated' and status(w, 0) == 'exposed', (status(w, i3), status(w, 0))
+        refused(lambda: w.plan(i3, [(to, 1000)]), 'paid 2 times')
+        refused(lambda: w.plan(0, [(to, 1000)]), 'signed already')
+        s = w.scan()
+        want = 100_000 - 42_000 - r['fee'] + 20_000 + 21_000 + 5_000
+        assert s['total']['confirmed'] == want, (s['total'], want)
+        print('paid twice, paid after the spend: ok')
+
+        # the lock.json of PQSB's tools
+        d = w.lock_json(0)
+        assert p2wsh_tags.from_json(d).script == w.lock(0).script and d['spent_by'] == r['txid']
+        assert w.lock_json(2)['spent_by'] is None
+        print('lock.json: ok')
+
+        # a restore from the words alone, in another folder: every spend already on the chain is this wallet's
+        Wallet.create(os.path.join(tmp, 'b'), 'regtest', phrase, restore=True)
+        b = Wallet(os.path.join(tmp, 'b'), node)
+        sb = b.scan()
+        assert sb['total'] == s['total'], (sb['total'], s['total'])
+        assert [v['address'] for v in sb['vaults']] == [v['address'] for v in s['vaults']]
+        got = {v['index']: v['status'] for v in sb['vaults']}
+        assert got[0] == 'exposed' and got[1] == 'spent' and got[2] == 'protected' and got[i3] == 'repeated', got
+        rb = b.record(0)
+        assert rb['recovered_by'] == 'import' and rb['txid'] == r['txid'] and rb['hex'] == r['hex'], rb
+        assert [(p['to'], p['amount']) for p in rb['payments']] == [(to, 30_000), (to2, 12_000)], rb
+        assert (rb['fee'], rb['change'], rb['change_vault'], rb['vsize']) == (r['fee'], r['change'], 2, r['vsize']), rb
+        assert oct(os.stat(os.path.join(tmp, 'b', 'vaults', '0.json')).st_mode & 0o777) == '0o600'
+        rb1 = b.record(1)                                   # all sent away, no change: still this wallet's
+        assert rb1['recovered_by'] == 'import' and rb1['txid'] == r1['txid'], rb1
+        assert (rb1['amount'], rb1['fee'], rb1['change'], rb1['change_vault']) == (r1['amount'], r1['fee'], 0, None), rb1
+        assert [(p['to'], p['amount']) for p in rb1['payments']] == [(to, r1['amount'])], rb1
+        key = lambda h: [(e['kind'], e['txid'], e['vault'], e['amount'], e['height'], e['state']) for e in h]
+        assert key(sb['history']) == key(s['history']), (sb['history'], s['history'])
+        ho = next(e for e in sb['history'] if e['txid'] == r['txid'])
+        assert (ho['kind'], ho['change'], ho['change_vault']) == ('out', r['change'], 2), ho
+        assert 'adopt' not in json.load(open(os.path.join(tmp, 'b', 'state.json')))
+        nxt, _ = b.receive()
+        assert nxt == len(sb['vaults']), (nxt, len(sb['vaults']))
+        refused(lambda: b.plan(0, [(to, 1000)]), 'signed already')
+        refused(lambda: b.plan(1, [(to, 1000)]), 'signed already')
+        assert b.scan()['vaults'][0]['record']['recovered'] == rb['recovered']    # a second scan keeps the record
+        print('restore from the words: ok (every spend already on the chain rebuilt, with change or not)')
+
+        # after the import, spends this copy did not sign: one with change to a new vault comes from another copy of
+        # the words; one that sends it all away shows as 'elsewhere'
+        r2 = w.spend(2, [(to, 5_000)])
+        w.broadcast(2)
+        n, an = w.receive()
+        fund(an, 9_000)
+        mine()
+        r3 = w.spend(n, [(to, None)])
+        w.broadcast(n)
+        mine()
+        sb2 = b.scan()
+        got = {v['index']: v['status'] for v in sb2['vaults']}
+        assert got[2] == 'spent' and b.record(2)['recovered_by'] == 'change', (got, b.record(2))
+        assert b.record(2)['change_vault'] == r2['change_vault'] and got[r2['change_vault']] == 'protected', got
+        assert got[n] == 'elsewhere' and b.record(n) is None, (got, n)
+        assert sb2['total'] == w.scan()['total'] and r3['change'] == 0
+        print('spends from another copy after the import: ok')
+
+        # another phrase sees none of it
+        Wallet.create(os.path.join(tmp, 'c'), 'regtest', bip39.new_phrase())
+        assert Wallet(os.path.join(tmp, 'c'), node).scan()['vaults'] == []
+        print('all passed')
+    finally:
+        shutil.rmtree(tmp)
+
+
+if __name__ == '__main__':
+    main()

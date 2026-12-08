@@ -1,0 +1,931 @@
+"""The wallet's web page: python3 -m pqsbw serve. It listens where pqsbw/config.py says (127.0.0.1 by default).
+
+A token in the first URL (written to <datadir>/web-url.txt, 600) sets a cookie; every request needs it, and a Host the
+config does not list is refused. No JavaScript: the Content-Security-Policy allows none. The lock secrets are never on a
+page. The 12 words are on one only when a new wallet is made, and when the one taking it off this machine asks to see
+them.
+
+One page serves every network of the config (Site), each with its own wallet, folder and node (App). Preferences, at
+the top of every page, picks the network, the language (English or Catalan, pqsbw/i18n.py) and the unit (sats or BTC),
+each kept in a cookie; it also logs out (the cookie of the token goes) and leads to closing the wallet.
+
+With no wallet: make a new one (12 words, then three of them typed back) or import the 12 words (a restore: the vaults,
+balances and spends come back from the chain). With one, home has the totals and four big buttons (Receive, Send,
+Vaults, History); "Close the wallet", from Preferences, takes the wallet off this machine.
+"""
+import hmac
+import html
+import io
+import os
+import re
+import secrets
+import threading
+import time
+import traceback
+import urllib.parse
+from http import cookies
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from . import VERSION, bip39
+from .chain import ChainError
+from .i18n import (LANGS, UNITS, amount, amount_input, amount_n, count, day_label, lang, num, parse_amount, plural,
+                   set_lang, set_unit, short_when, t, unit, unit_code)
+from .wallet import Wallet, WalletError, _write_private, payments_of
+
+try:
+    import qrcode
+    import qrcode.image.svg
+except ImportError:                                     # the page works without it, with no QR code
+    qrcode = None
+
+MAX_ROWS = 20
+STATUS = {                                              # the name of each status, and what it means (in English: see t)
+    'waiting': ('Waiting', 'address given, no payment yet'),
+    'incoming': ('Incoming', 'a payment in the mempool, not confirmed'),
+    'protected': ('Protected', 'a confirmed payment: it can be spent once'),
+    'signed': ('Signed', 'the spend is signed but not sent'),
+    'outgoing': ('Outgoing', 'the spend is in the mempool'),
+    'spent': ('Spent', 'the spend is confirmed: this vault is no longer used'),
+    'repeated': ('Paid twice', 'it got more than one payment: this version only spends vaults with one'),
+    'exposed': ('Exposed', 'it got money after its spend was signed: its openings are already public'),
+    'alert': ('ALERT', 'spent by a transaction other than the one this wallet signed'),
+    'elsewhere': ('Spent elsewhere', 'spent, after the words were imported, by a transaction this copy did not sign. If '
+                                     'you did not make it from another copy of the wallet, someone else has your words'),
+    'unused': ('Unused', 'never given'),
+}
+WARN = ('alert', 'exposed', 'elsewhere', 'repeated')
+ORIGIN = {'import': 'rebuilt from the chain when the words were imported: it was already there, and only the one with '
+                    'the words can spend a vault',
+          'change': 'rebuilt from the chain: this copy did not sign it, but its change goes to a new vault only the one '
+                    'with the words knows'}
+BIP39_ERRORS = {'a phrase has 12 words': 'write the 12 words',
+                'the checksum does not match: a word is wrong': 'the checksum does not match: a word is wrong or out of '
+                                                                'place'}
+NEW_WORDS_FOR = 30 * 60                                 # seconds a new phrase waits to be written down
+LANG_COOKIE, NET_COOKIE, UNIT_COOKIE = 'pqsbw_lang', 'pqsbw_net', 'pqsbw_unit'     # the preferences
+KEEP = '; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000'
+ABOUT_NET = {'regtest': 'a private test chain of this machine, with coins made on demand',
+             'signet': 'the public test network: its coins have no value'}
+EXPLORER = {'signet': 'https://mempool.space/signet/tx/'}                     # regtest has none
+CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+with open(os.path.join(os.path.dirname(__file__), 'style.css'), encoding='utf-8') as _f:
+    CSS = _f.read()
+
+
+def e(x):
+    return html.escape(str(x), quote=True)
+
+
+def signed_amount(v):
+    return ('+' if v > 0 else '−' if v < 0 else '') + amount_n(abs(v))
+
+
+def status(s):
+    name, why = STATUS.get(s, (s, ''))
+    return f'<span class="st st-{e(s)}" title="{e(t(why))}">{e(t(name))}</span>'
+
+
+def status_why(s):
+    return t(STATUS.get(s, ('', s))[1])
+
+
+def short(txid):
+    return f'<span class="mono" title="{e(txid)}">{e(txid[:10])}…{e(txid[-6:])}</span>'
+
+
+def short_addr(a):
+    return f'{a[:10]}…{a[-6:]}'
+
+
+def when_hm(when):
+    return time.strftime('%H:%M', time.localtime(when)) if when else ''
+
+
+def grouped(addr):
+    return ' '.join(addr[k:k + 4] for k in range(0, len(addr), 4))
+
+
+def qr_svg(addr):
+    """The address as a QR code, an inline SVG (allowed by the CSP, unlike scripts). Upper case: a bech32 address is
+    the same in upper case, and a QR code holds it in its smaller alphanumeric mode."""
+    if not qrcode:
+        return ''
+    img = qrcode.make(addr.upper(), image_factory=qrcode.image.svg.SvgPathImage, box_size=10, border=2,
+                      error_correction=qrcode.constants.ERROR_CORRECT_M)
+    b = io.BytesIO()
+    img.save(b)
+    svg = b.getvalue().decode()
+    svg = svg[svg.index('<svg'):]
+    label = e(t('QR code of the address')).replace('\\', '\\\\')
+    return re.sub(r'<svg [^>]*?(viewBox="[^"]+")[^>]*>',
+                  f'<svg \\1 xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{label}">', svg, count=1)
+
+
+def bip39_error(x):
+    m = re.fullmatch(r'not a BIP39 word: (.*)', str(x))
+    return t('«{w}» is not in the BIP39 word list', w=m.group(1)) if m else t(BIP39_ERRORS.get(str(x), str(x)))
+
+
+def three():
+    return sorted(secrets.SystemRandom().sample(range(12), 3))
+
+
+class App:
+    """The wallet of one network: its folder, its node, and what a page keeps while a wallet is made or closed."""
+    def __init__(self, datadir, network, node):
+        self.dir, self.network, self.node = datadir, network, node
+        self.w = self.load()
+        self.lock = threading.Lock()
+        self.pending = None                 # a new phrase being written down: (phrase, the three asked back, when)
+        self.ask = None                     # the three words asked to take the wallet off this machine
+
+    def load(self):
+        """The wallet of the data directory, or None when it has none (made, imported or taken off from the page)."""
+        if not os.path.exists(os.path.join(self.dir, 'seed.json')):
+            return None
+        w = Wallet(self.dir, self.node)
+        if w.network != self.network:
+            raise WalletError(f'{self.dir} holds a wallet of {w.network}, not {self.network}')
+        return w
+
+    def first_block(self):
+        """The first block whose coins this node can still show: a pruned node has thrown the older ones away."""
+        info = self.node.call('getblockchaininfo')
+        return info.get('pruneheight', 0) if info.get('pruned') else 0
+
+    def syncing(self):
+        """(block, headers) while the node is still catching up with the network, else None. Not on regtest, whose
+        node counts as catching up whenever its last block is a day old."""
+        if self.network == 'regtest':
+            return None
+        info = self.node.call('getblockchaininfo')
+        return (info['blocks'], info['headers']) if info.get('initialblockdownload') else None
+
+    def scan(self, force=False):
+        last = self.w.last
+        if force or not last or time.time() - last['at'] > 30:
+            return self.w.scan()
+        return last
+
+
+class Site:
+    """What the networks' pages share: the port, the hosts a browser may write, the token and the language a visitor
+    has until they pick one. apps: one App a network, the first being where the page opens."""
+    def __init__(self, apps, port, token=None, hosts=None, lang='en'):
+        self.apps = {a.network: a for a in apps}
+        self.default = apps[0].network
+        self.port = port
+        self._hosts = list(hosts) if hosts else None
+        self.lang = lang if lang in LANGS else 'en'
+        self.token = token or secrets.token_urlsafe(24)
+        self.csrf = hmac.new(self.token.encode(), b'csrf', 'sha256').hexdigest()
+
+    @property
+    def hosts(self):
+        """The host:port a browser may write; by default the page's port on 127.0.0.1 and localhost."""
+        return self._hosts or [f'127.0.0.1:{self.port}', f'localhost:{self.port}']
+
+    def cookie(self):
+        """The token cookie's name, one a port: a browser keeps cookies by host, not port, so two pages on 127.0.0.1
+        would otherwise overwrite each other's."""
+        return f'pqsbw_{self.port}'
+
+
+def same(a, b):
+    """a == b in constant time, for strings from a request (which may hold anything)."""
+    return hmac.compare_digest(a.encode(), b.encode())
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'pqsbw'
+    sys_version = ''
+    site: Site = None
+    app: App = None                     # the network of the request being answered (_pick)
+
+    def log_message(self, fmt, *args):            # no URLs (the token) in the log
+        pass
+
+    # ------------------------------------------------------------ plumbing
+    def _host_ok(self):
+        return self.headers.get('Host', '') in self.site.hosts
+
+    def _cookies(self):
+        return cookies.SimpleCookie(self.headers.get('Cookie', ''))
+
+    def _authed(self):
+        c, name = self._cookies(), self.site.cookie()
+        return name in c and same(c[name].value, self.site.token)
+
+    def _pick(self):
+        """The preferences of the request, from its cookies: language, unit and network."""
+        c = self._cookies()
+        pref = {k: c[k].value for k in (LANG_COOKIE, NET_COOKIE, UNIT_COOKIE) if k in c}
+        set_lang(pref[LANG_COOKIE] if pref.get(LANG_COOKIE) in LANGS else self.site.lang)
+        set_unit(pref.get(UNIT_COOKIE))
+        self.app = self.site.apps.get(pref.get(NET_COOKIE)) or self.site.apps[self.site.default]
+
+    def _send(self, code, body, ctype='text/html; charset=utf-8', extra=()):
+        data = body.encode()
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Content-Security-Policy', CSP)
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Referrer-Policy', 'same-origin')
+        self.send_header('Cache-Control', 'no-store')
+        for k, v in extra:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _redirect(self, where, extra=()):
+        self.send_response(303)
+        self.send_header('Location', where)
+        self.send_header('Content-Length', '0')
+        for k, v in extra:
+            self.send_header(k, v)
+        self.end_headers()
+
+    def _html(self, code, title, inner):
+        self._send(code, f'<!doctype html><html lang="{lang()}"><head><meta charset="utf-8"><title>{e(title)}</title>'
+                         f'<meta name="viewport" content="width=device-width,initial-scale=1">'
+                         f'<link rel="stylesheet" href="/style.css"></head><body><div class="wrap">{inner}</div></body></html>')
+
+    def _page(self, title, body, code=200, back=True):
+        top = (f'<header><a class="brand" href="/">{e(t("PQSB wallet"))}</a>'
+               f'<a class="net" href="/preferences" title="{e(t("Network"))}">{e(self.app.network)}</a>'
+               f'<a class="prefs" href="/preferences">{e(t("Preferences"))}</a></header>'
+               + (f'<a class="back" href="/">{e(t("← Home"))}</a>' if back else ''))
+        self._html(code, title, top + body)
+
+    def _error(self, msg, code=400):
+        self._page(t('Error'), f'<h1>{e(t("Could not do it"))}</h1><p class="note">{e(msg)}</p>', code)
+
+    def _form(self):
+        n = int(self.headers.get('Content-Length', 0) or 0)
+        if n > 20_000:
+            raise WalletError('form too large')
+        f = urllib.parse.parse_qs(self.rfile.read(n).decode(), keep_blank_values=True)
+        return {k: v[0] for k, v in f.items()}
+
+    def _csrf(self):
+        return f'<input type="hidden" name="csrf" value="{e(self.site.csrf)}">'
+
+    @staticmethod
+    def _empty(text):
+        return f'<div class="item"><span></span><span class="mut">{e(text)}</span></div>'
+
+    # ------------------------------------------------------------ requests
+    def do_GET(self):
+        if not self._host_ok():
+            return self._send(421, 'wrong host', 'text/plain')
+        u = urllib.parse.urlsplit(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        if 't' in q and same(q['t'], self.site.token):
+            return self._redirect('/', [('Set-Cookie', f'{self.site.cookie()}={self.site.token}; HttpOnly; SameSite=Strict; Path=/')])
+        if u.path == '/style.css':
+            return self._send(200, CSS, 'text/css; charset=utf-8')
+        self._pick()
+        if not self._authed():
+            return self.page_locked(q.get('out') == '1')
+        try:
+            with self.app.lock:
+                p = u.path.rstrip('/') or '/'
+                if p == '/preferences':
+                    return self.page_prefs(q.get('done'))
+                if self.app.w is None:
+                    if p == '/':
+                        return self.page_welcome(q.get('done'))
+                    if p == '/new':
+                        return self.page_new(q.get('step') == '2')
+                    if p == '/import':
+                        return self.page_import()
+                    return self._redirect('/')
+                if p in ('/new', '/import'):
+                    return self._redirect('/')
+                if p == '/close':
+                    return self.page_close()
+                if p == '/':
+                    return self.page_home(q.get('done'))
+                if p == '/receive':
+                    return self.page_receive()
+                if p == '/send':
+                    if q.get('v', '').isdigit():
+                        return self.page_send_form(int(q['v']), [('', '')], '')
+                    return self.page_send_pick()
+                if p == '/vaults':
+                    return self.page_vaults(q.get('show', 'balance'))
+                if p == '/history':
+                    return self.page_history(q.get('kind', 'all'), int(q['vault']) if q.get('vault', '').isdigit() else None)
+                if p.startswith('/vault/') and p[7:].isdigit():
+                    return self.page_vault(int(p[7:]), q.get('done'))
+                if p.startswith('/lock/') and p[6:].isdigit():
+                    return self.page_lock(int(p[6:]))
+            self._send(404, 'not found', 'text/plain')
+        except (WalletError, ChainError, ValueError) as x:
+            self._error(str(x))
+        except Exception:
+            traceback.print_exc()
+            self._error(t('internal error: see the service log'), 500)
+
+    def do_POST(self):
+        if not self._host_ok():
+            return self._send(421, 'wrong host', 'text/plain')
+        if not self._authed():
+            return self._send(403, 'forbidden', 'text/plain')
+        origin = self.headers.get('Origin')
+        if origin and origin not in ['http://' + h for h in self.site.hosts]:
+            return self._send(403, 'wrong origin', 'text/plain')
+        self._pick()
+        try:
+            f = self._form()
+            if not same(f.get('csrf', ''), self.site.csrf):
+                return self._send(403, 'bad form token', 'text/plain')
+            p = self.path.split('?')[0].strip('/').split('/')
+            if p == ['preferences']:
+                return self.post_prefs(f)
+            if p == ['logout']:
+                return self._redirect('/?out=1', [('Set-Cookie', f'{self.site.cookie()}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')])
+            if not self.app.lock.acquire(timeout=1):
+                return self._error(t('the wallet is busy (signing?): try again in a while'))
+            try:
+                w = self.app.w
+                if w is None:
+                    if p == ['new']:
+                        return self.post_new(f)
+                    if p == ['new', 'other']:
+                        self.app.pending = None
+                        return self._redirect('/new')
+                    if p == ['import']:
+                        return self.post_import(f)
+                    return self._redirect('/')
+                if p == ['close']:
+                    return self.post_close(f)
+                if p == ['words']:
+                    return self.page_words()
+                if p == ['rescan']:
+                    self.app.scan(force=True)
+                    return self._redirect('/')
+                if p == ['receive', 'new']:
+                    w.receive(new=True)
+                    return self._redirect('/receive')
+                if len(p) >= 2 and p[0] == 'send' and p[1].isdigit():
+                    i = int(p[1])
+                    if len(p) == 3 and p[2] == 'sign':
+                        w.spend(i, self._pays(f), self._rate(f))
+                        w.last = None
+                        return self._redirect(f'/vault/{i}?done=signed')
+                    return self.post_send(i, f)
+                if len(p) == 3 and p[0] == 'vault' and p[1].isdigit() and p[2] == 'broadcast':
+                    w.broadcast(int(p[1]))
+                    w.last = None
+                    return self._redirect(f'/vault/{p[1]}?done=broadcast')
+            finally:
+                self.app.lock.release()
+            self._send(404, 'not found', 'text/plain')
+        except (WalletError, ChainError, ValueError) as x:
+            self._error(str(x))
+        except Exception:
+            traceback.print_exc()
+            self._error(t('internal error: see the service log'), 500)
+
+    # ------------------------------------------------------------ preferences, and the page with no token
+    def page_locked(self, out=False):
+        msg = t('You logged out of this browser.') if out else t('This page needs its address with the token.')
+        self._html(403, t('PQSB wallet'),
+                   f'<header><span class="brand">{e(t("PQSB wallet"))}</span></header><h1>{e(msg)}</h1>'
+                   f'<p class="mut">{e(t("To open the wallet, open its address with the token: the server writes it to web-url.txt in its data folder."))}</p>')
+
+    def page_prefs(self, done=None):
+        def pick(name, current, items):     # items: (value, name shown, what it is)
+            return ''.join(f'<label class="pick"><input type="radio" name="{name}" value="{e(v)}"'
+                           f'{" checked" if v == current else ""}><span class="t">{e(shown)}</span>'
+                           f'<span class="d">{e(about)}</span></label>' for v, shown, about in items)
+        apps = self.site.apps.values()
+        nets = pick('net', self.app.network, [(a.network, a.network, t(ABOUT_NET[a.network]) + ' · ' +
+                                               (t('a wallet') if a.w else t('no wallet yet'))) for a in apps])
+        only = ('' if len(self.site.apps) > 1 else
+                f'<p class="hint">{e(t("This server offers only {net}: PQSBW_NETWORKS says which networks it offers.", net=self.app.network))}</p>')
+        langs = pick('lang', lang(), [(k, v, '') for k, v in LANGS.items()])
+        units = pick('unit', unit_code(), [('sats', 'sats', t('whole numbers: 100,000,000 make a bitcoin')),
+                                           ('btc', 'BTC', t('bitcoins, with 8 decimals'))])
+        note = f'<p class="note ok">{e(t("Preferences saved."))}</p>' if done == 'saved' else ''
+        close = (f'<h2>{e(t("Wallet"))}</h2><p class="mut">{e(t("Close the wallet: it erases the 12 words and the records from this server, once you show you have the words. The money stays on the chain."))}</p>'
+                 f'<a class="btn sec wide" href="/close">{e(t("Close the wallet"))}</a>' if self.app.w else '')
+        body = (f'<h1>{e(t("Preferences"))}</h1>{note}'
+                f'<form method="post" action="/preferences">{self._csrf()}'
+                f'<h2>{e(t("Network"))}</h2><p class="mut">{e(t("Each network has its own wallet and its own words."))}</p>{nets}{only}'
+                f'<h2>{e(t("Language"))}</h2>{langs}'
+                f'<h2>{e(t("Unit"))}</h2>{units}<p class="hint">{e(t("Fees are always in sat/vB."))}</p>'
+                f'<button class="btn wide">{e(t("Save"))}</button></form>'
+                f'<h2>{e(t("Session"))}</h2><p class="mut">{e(t("Log out of this browser. To come back you will need the address with the token again."))}</p>'
+                f'<form method="post" action="/logout">{self._csrf()}<button class="btn sec wide">{e(t("Log out"))}</button></form>'
+                f'{close}<p class="hint">pqsb-wallet {e(VERSION)}</p>')
+        self._page(t('Preferences'), body)
+
+    def post_prefs(self, f):
+        keep = [(name, f.get(field)) for name, field, ok in ((LANG_COOKIE, 'lang', LANGS), (UNIT_COOKIE, 'unit', UNITS),
+                                                             (NET_COOKIE, 'net', self.site.apps)) if f.get(field) in ok]
+        moved = f.get('net') in self.site.apps and f['net'] != self.app.network
+        self._redirect('/' if moved else '/preferences?done=saved', [('Set-Cookie', f'{k}={v}{KEEP}') for k, v in keep])
+
+    # ------------------------------------------------------------ no wallet yet: new or imported
+    def page_welcome(self, done=None):
+        note = (f'<p class="note ok">{e(t("Wallet closed: the words and the records were erased from this server. The money stays on the chain and comes back if you import the words."))}</p>'
+                if done == 'closed' else '')
+        sync = self.app.syncing()
+        if sync:
+            note += (f'<p class="note">{e(t("The node is still syncing: block {h} of {all}. Wait for it before you make or import a wallet.", h=count(sync[0]), all=count(sync[1])))}</p>')
+        body = (f'<h1>{e(t("No wallet"))}</h1>{note}<p class="mut">'
+                f'{e(t("Every address of this wallet is a PQSB vault, and all of them come from 12 words. Make a new one or import the words of one you have."))}</p>'
+                f'<div class="big">'
+                f'<a class="main" href="/new"><span class="ico">+</span><span class="lbl">{e(t("New wallet"))}</span>'
+                f'<span class="sub">{e(t("12 new words to write down"))}</span></a>'
+                f'<a href="/import"><span class="ico">↺</span><span class="lbl">{e(t("Import words"))}</span>'
+                f'<span class="sub">{e(t("restore a wallet: its vaults and balances come from the chain"))}</span></a></div>')
+        self._page(t('PQSB wallet'), body, back=False)
+
+    def _words(self, phrase):
+        return '<ol class="words">' + ''.join(f'<li><span>{k + 1}</span>{e(wd)}</li>' for k, wd in enumerate(phrase.split())) + '</ol>'
+
+    def _ask(self, which, error=None):
+        err = f'<p class="note">{e(error)}</p>' if error else ''
+        return err + '<div class="card ask">' + ''.join(
+            f'<div><label class="f">{e(t("Word {n}", n=k + 1))}</label><input type="text" name="p{k}" autocomplete="off" '
+            f'autocapitalize="none" spellcheck="false" required></div>' for k in which) + '</div>'
+
+    @staticmethod
+    def _typed_ok(f, phrase, which):
+        words = phrase.split()
+        return all(bip39.normalize(f.get(f'p{k}', '')) == words[k] for k in which)
+
+    def page_new(self, check=False, error=None):
+        a = self.app
+        if not a.pending or time.time() - a.pending[2] > NEW_WORDS_FOR:
+            a.pending, check = (bip39.new_phrase(), three(), time.time()), False
+        phrase, which, _ = a.pending
+        if check:
+            body = (f'<h1>{e(t("New wallet"))}</h1>'
+                    f'<p class="mut">{t("<b>2. Check that you have them.</b> Type these three of the words you wrote down.")}</p>'
+                    f'<form method="post" action="/new">{self._csrf()}{self._ask(which, error)}'
+                    f'<button class="btn wide">{e(t("Create the wallet"))}</button></form>'
+                    f'<a class="btn sec wide" href="/new">{e(t("See the words again"))}</a>')
+            return self._page(t('New wallet'), body)
+        body = (f'<h1>{e(t("New wallet"))}</h1><p class="mut">'
+                f'{t("<b>1. Write down the 12 words</b> by hand, in order, and keep them away from the computer. Whoever has them has the money, and without them it cannot be recovered.")}</p>'
+                f'{self._words(phrase)}<p class="note">{e(t("It is a test network, but practise as if it were real."))}</p>'
+                f'<a class="btn wide" href="/new?step=2">{e(t("I have written them down"))}</a>'
+                f'<form method="post" action="/new/other">{self._csrf()}<button class="btn sec wide">{e(t("Other words"))}'
+                f'</button></form>')
+        self._page(t('New wallet'), body)
+
+    def post_new(self, f):
+        a = self.app
+        if not a.pending or time.time() - a.pending[2] > NEW_WORDS_FOR:
+            return self._redirect('/new')
+        phrase, which, _ = a.pending
+        if not self._typed_ok(f, phrase, which):
+            return self.page_new(True, t('A word is not the right one. Look at them again.'))
+        Wallet.create(a.dir, a.network, phrase, birth=a.node.tip())
+        a.w, a.pending = a.load(), None
+        self._redirect('/?done=new')
+
+    def page_import(self, error=None, words='', birth=None):
+        first, tip = self.app.first_block(), self.app.node.tip()
+        hint = (t('This node is pruned: it only keeps the blocks from {first} on. A wallet with money received earlier '
+                  'would need an unpruned node.', first=count(first)) if first else t('From block 0 it reads everything.'))
+        err = f'<p class="note">{e(error)}</p>' if error else ''
+        body = (f'<h1>{e(t("Import words"))}</h1><p class="mut">'
+                f'{e(t("Type the 12 words of the wallet, in order. The vaults, the balances and the spends are read again from the chain."))}</p>{err}'
+                f'<form method="post" action="/import">{self._csrf()}<div class="card">'
+                f'<label class="f">{e(t("The 12 words"))}</label><textarea class="words-in" name="words" autocomplete="off" '
+                f'autocapitalize="none" spellcheck="false" required>{e(words)}</textarea>'
+                f'<label class="f">{e(t("First block to read"))}</label>'
+                f'<input type="number" name="block" value="{e(first if birth is None else birth)}" min="{first}" max="{tip}" step="1">'
+                f'<p class="hint">{e(hint)} {e(t("If you know the block of when you made it, put it in: reading will be faster."))}</p></div>'
+                f'<button class="btn wide">{e(t("Restore the wallet"))}</button></form>')
+        self._page(t('Import words'), body)
+
+    def post_import(self, f):
+        a, words, birth = self.app, f.get('words', ''), f.get('block', '').strip()
+        try:
+            phrase = bip39.check(words)
+        except ValueError as x:
+            return self.page_import(bip39_error(x), words, birth)
+        first, tip = a.first_block(), a.node.tip()
+        if not birth.isdigit() or not first <= int(birth) <= tip:
+            return self.page_import(t('the first block must be a number between {a} and {b}', a=count(first), b=count(tip)),
+                                    words, birth)
+        Wallet.create(a.dir, a.network, phrase, birth=int(birth), restore=True)
+        a.w = a.load()
+        a.w.scan()
+        self._redirect('/?done=restored')
+
+    # ------------------------------------------------------------ taking the wallet off this machine
+    def page_close(self, error=None):
+        s = self.app.scan(force=True)
+        signed = [v['index'] for v in s['vaults'] if v['status'] == 'signed']
+        if signed:
+            links = ', '.join(f'<a href="/vault/{i}">{i}</a>' for i in signed)
+            body = (f'<h1>{e(t("Close the wallet"))}</h1><p class="note">'
+                    + t('It cannot be closed now: vault {links} has a spend signed but not sent. Only this copy knows it. '
+                        'If you close and then restore, the vault could be signed again, and each signature shows more of '
+                        'its secrets. Send it first.', links=links) + '</p>')
+            return self._page(t('Close the wallet'), body)
+        if not self.app.ask or error is None:
+            self.app.ask = three()
+        body = (f'<h1>{e(t("Close the wallet"))}</h1>'
+                f'<p>{e(t("It erases from this server the 12 words and the records of the spends. The money does not move: it is on the chain, and all of it comes back if you import the words."))}</p>'
+                f'<p class="note">{e(t("Without the words you can never get it back. To confirm you have them, type three."))}</p>'
+                f'<form method="post" action="/close">{self._csrf()}{self._ask(self.app.ask, error)}'
+                f'<button class="btn wide danger">{e(t("Erase the wallet from this server"))}</button></form>'
+                f'<form method="post" action="/words">{self._csrf()}'
+                f'<button class="btn sec wide">{e(t("I have not written them down: show them"))}</button></form>')
+        self._page(t('Close the wallet'), body)
+
+    def post_close(self, f):
+        a = self.app
+        if not a.ask:
+            return self._redirect('/close')
+        if not self._typed_ok(f, a.w.phrase(), a.ask):
+            return self.page_close(t('A word is not the right one: nothing was erased.'))
+        a.w.forget()
+        a.w, a.ask = None, None
+        self._redirect('/?done=closed')
+
+    def page_words(self):
+        body = (f'<h1>{e(t("The 12 words"))}</h1><p class="mut">'
+                f'{e(t("Write them down by hand, in order, and keep them away from the computer. Whoever has them has the money."))}</p>'
+                f'{self._words(self.app.w.phrase())}'
+                f'<a class="btn wide" href="/close">{e(t("I have written them down"))}</a>')
+        self._page(t('The 12 words'), body)
+
+    # ------------------------------------------------------------ home
+    def page_home(self, done=None):
+        s = self.app.scan()
+        tot = s['total']
+        msg = {'new': t('Wallet created. You can receive now.'),
+               'restored': t('Wallet restored from the words: the vaults, the balances and the spends come from the chain.')
+               }.get(done)
+        notes = f'<p class="note ok">{e(msg)}</p>' if msg else ''
+        notes += ''.join(f'<p class="note">Vault <a href="/vault/{v["index"]}">{v["index"]}</a>: {status(v["status"])} '
+                         f'{e(status_why(v["status"]))}</p>' for v in s['vaults'] if v['status'] in WARN)
+        if tot['signed']:
+            what = e(plural(tot['signed'], '{n} signed spend', '{n} signed spends'))
+            notes += '<p class="note">' + t('{what} not sent: see the <a href="/history">history</a>.', what=what) + '</p>'
+        inc_sub = t('{x} of it is change', x=amount(tot['incoming_change'])) if tot['incoming_change'] else t('not confirmed')
+        out_n = sum(1 for v in s['vaults'] if v['outgoing'])
+        out_sub = plural(out_n, '{n} spend in the mempool', '{n} spends in the mempool') if out_n else t('nothing in the mempool')
+        ready = sum(1 for v in s['vaults'] if v['status'] == 'protected')
+        sync = self.app.syncing()
+        if sync:
+            notes += f'<p class="note">{e(t("The node is still syncing (block {h} of {all}): the balances may be behind.", h=count(sync[0]), all=count(sync[1])))}</p>'
+        read_at = time.strftime('%H:%M:%S', time.localtime(s['at']))
+        body = (f'<div class="hero"><div class="k">{e(t("Confirmed balance"))}</div><div class="v">{amount_n(tot["confirmed"])}<small>{unit()}</small></div></div>'
+                f'<div class="stats">'
+                f'<div class="stat"><div class="k">{e(t("Incoming now"))}</div><div class="v">{amount_n(tot["incoming"])}</div><div class="s">{e(inc_sub)}</div></div>'
+                f'<div class="stat"><div class="k">{e(t("Outgoing now"))}</div><div class="v">{amount_n(tot["outgoing"])}</div><div class="s">{e(out_sub)}</div></div>'
+                f'<div class="stat"><div class="k">{e(t("Vaults with a balance"))}</div><div class="v">{tot["with_balance"]}</div>'
+                f'<div class="s">{e(t("{x} among them all", x=amount(tot["balance"])))}</div></div></div>'
+                f'{notes}'
+                f'<div class="big">'
+                f'<a class="main" href="/receive"><span class="ico">↓</span><span class="lbl">{e(t("Receive"))}</span>'
+                f'<span class="sub">{e(t("the address of an empty vault"))}</span></a>'
+                f'<a class="main" href="/send"><span class="ico">↑</span><span class="lbl">{e(t("Send"))}</span>'
+                f'<span class="sub">{e(plural(ready, "{n} vault ready", "{n} vaults ready"))}</span></a>'
+                f'<a href="/vaults"><span class="ico">▦</span><span class="lbl">Vaults</span>'
+                f'<span class="sub">{e(plural(len(s["vaults"]), "{n} vault given", "{n} vaults given"))}</span></a>'
+                f'<a href="/history"><span class="ico">≡</span><span class="lbl">{e(t("History"))}</span>'
+                f'<span class="sub">{e(plural(len(s["history"]), "{n} movement", "{n} movements"))}</span></a></div>'
+                f'<div class="foot"><span>{e(t("Block {h}, read at {time}", h=count(s["tip"]), time=read_at))}</span>'
+                f'<form method="post" action="/rescan">{self._csrf()}<button class="btn sec small">{e(t("Read the chain again"))}</button></form></div>')
+        self._page(t('PQSB wallet'), body, back=False)
+
+    # ------------------------------------------------------------ receive
+    def page_receive(self):
+        i, addr = self.app.w.receive()
+        qr = f'<div class="qr">{qr_svg(addr)}</div>' if qrcode else ''
+        body = (f'<h1>{e(t("Receive"))}</h1><p class="mut">'
+                + t('Pay to this address from your wallet. It is <a href="/vault/{i}">vault {i}</a>: empty, with nothing on '
+                    'the way and never signed.', i=i) + f'</p>{qr}'
+                f'<p class="addr">{e(grouped(addr))}</p>'
+                f'<input class="copy" type="text" readonly value="{e(addr)}" aria-label="{e(t("address to copy"))}">'
+                f'<p class="note">{e(t("One address, one payment. A vault can be spent only once and only with one coin: if you expect another, ask for a new address."))}</p>'
+                f'<form method="post" action="/receive/new">{self._csrf()}<button class="btn sec">{e(t("New address"))}</button></form>')
+        self._page(t('Receive'), body)
+
+    # ------------------------------------------------------------ send
+    def page_send_pick(self):
+        s = self.app.scan()
+        ready = sorted((v for v in s['vaults'] if v['status'] == 'protected'), key=lambda v: -v['balance'])
+        other = [v for v in s['vaults'] if v['balance'] and v['status'] != 'protected']
+        picks = ''.join(f'<label class="pick"><input type="radio" name="v" value="{v["index"]}" required{" checked" if k == 0 else ""}>'
+                        f'<span class="t">Vault {v["index"]}</span><span class="amt">{amount_n(v["balance"])}</span>'
+                        f'<span class="d mono">{e(short_addr(v["address"]))}</span></label>' for k, v in enumerate(ready))
+        offs = ''.join(f'<div class="pick off"><span></span><span class="t">Vault {v["index"]} {status(v["status"])}</span>'
+                       f'<span class="amt">{amount_n(v["balance"])}</span><span class="d">{e(status_why(v["status"]))}</span></div>'
+                       for v in other)
+        offs = f'<h2>{e(t("Cannot be spent now"))}</h2>{offs}' if offs else ''
+        if not ready:
+            return self._page(t('Send'), f'<h1>{e(t("Send"))}</h1><p class="note">'
+                                         f'{e(t("No vault ready: it takes a vault with a confirmed payment."))}</p>{offs}')
+        body = (f'<h1>{e(t("Send"))}</h1><p class="mut">'
+                f'{t("<b>1. Pick the vault.</b> It is spent whole: what you do not send comes back as change to a new vault.")}</p>'
+                f'<form method="get" action="/send">{picks}<button class="btn wide">{e(t("Continue"))}</button></form>{offs}')
+        self._page(t('Send'), body)
+
+    @staticmethod
+    def _rows(f):
+        """The addresses and amounts of a send form, the amounts in the unit of this request: a form written in the
+        other one (the unit was changed meanwhile) has them turned into it."""
+        n = min(max(int(f.get('n', '1') or 1), 1), MAX_ROWS)
+        was = f.get('unit') if f.get('unit') in UNITS else unit_code()
+        rows = []
+        for k in range(n):
+            to, amt = f.get(f'to{k}', '').strip(), f.get(f'amt{k}', '').strip()
+            v = parse_amount(amt, was) if amt and was != unit_code() else None
+            rows.append((to, amount_input(v) if v is not None else amt))
+        return rows
+
+    def _pays(self, f):
+        pays = []
+        for to, amt in self._rows(f):
+            if not to and not amt:
+                continue
+            v = parse_amount(amt, unit_code()) if amt else None
+            if amt and not v:
+                raise WalletError(t('the amount «{amt}» is not a whole number of sats', amt=amt) if unit_code() == 'sats'
+                                  else t('the amount «{amt}» is not an amount in BTC (up to 8 decimals)', amt=amt))
+            pays.append((to, v))
+        return pays
+
+    @staticmethod
+    def _rate(f):
+        r = f.get('rate', '').strip().replace(',', '.')
+        return float(r) if r else None
+
+    def post_send(self, i, f):
+        rows, act, rate = self._rows(f), f.get('action', 'check'), f.get('rate', '')
+        if act == 'add':
+            return self.page_send_form(i, rows + [('', '')], rate)
+        if act.startswith('remove'):
+            k = int(act[6:]) if act[6:].isdigit() else -1
+            return self.page_send_form(i, [r for j, r in enumerate(rows) if j != k] or [('', '')], rate)
+        if act == 'edit':
+            return self.page_send_form(i, rows, rate)
+        try:
+            p = self.app.w.plan(i, self._pays(f), self._rate(f))
+        except (WalletError, ValueError) as x:
+            return self.page_send_form(i, rows, rate, str(x))
+        return self.page_review(i, rows, rate, p)
+
+    def page_send_form(self, i, rows, rate, error=None):
+        w = self.app.w
+        v = w.vault(i)
+        if v['status'] != 'protected':
+            raise WalletError(t('vault {i} cannot be spent now: {why}', i=i, why=status_why(v['status'])))
+        est = w.node.fee_rate()
+        est = max(1.0, est) if est else None
+        if rate in (None, ''):
+            rate = round(est, 1) if est else {'regtest': 2.0, 'signet': 1.0}.get(w.network, '')
+        hint = (t('The node recommends {r} sat/vB.', r=num(round(est, 1))) if est else
+                t('The node has no estimate: on {net} 1 sat/vB is enough.', net=w.network))
+        lines = ''
+        for k, (to, amt) in enumerate(rows):
+            rm = (f'<button class="btn sec small" name="action" value="remove{k}" formnovalidate '
+                  f'title="{e(t("remove this address"))}">✕</button>' if len(rows) > 1 else '<span></span>')
+            lines += (f'<div class="pay"><div><label>{e(t("Address {n}", n=k + 1))}</label><input type="text" name="to{k}" '
+                      f'value="{e(to)}" autocomplete="off" spellcheck="false"></div>'
+                      f'<div><label>{e(t("Amount ({unit})", unit=unit()))}</label><input type="text" name="amt{k}" '
+                      f'value="{e(amt)}" inputmode="{"numeric" if unit_code() == "sats" else "decimal"}" autocomplete="off" '
+                      f'placeholder="{e(t("the rest"))}"></div>{rm}</div>')
+        add = (f'<button class="btn sec small" name="action" value="add" formnovalidate>{e(t("+ Add another address"))}</button>'
+               if len(rows) < MAX_ROWS else '')
+        err = f'<p class="note">{e(error)}</p>' if error else ''
+        body = (f'<h1>{e(t("Send from vault {i}", i=i))}</h1><p class="mut">'
+                + t('<b>2. Addresses and amounts.</b> The vault holds <b>{x}</b>. Leave an amount blank for that address '
+                    'to take everything left, with no change.', x=amount(v['coins'][0]['value'])) + f'</p>{err}'
+                f'<form method="post" action="/send/{i}">{self._csrf()}<input type="hidden" name="n" value="{len(rows)}">'
+                f'<input type="hidden" name="unit" value="{unit_code()}">'
+                f'<div class="card">{lines}{add}</div>'
+                f'<div class="card"><label class="f">{e(t("Fee (sat/vB)"))}</label>'
+                f'<input type="number" name="rate" value="{e(rate)}" min="1" step="0.1">'
+                f'<p class="hint">{e(hint)} {e(t("The spend of a vault is about {n} vB.", n=count(1220)))}</p></div>'
+                f'<button class="btn wide" name="action" value="check">{e(t("Check"))}</button></form>')
+        self._page(t('Send'), body)
+
+    def page_review(self, i, rows, rate, p):
+        hidden = (f'<input type="hidden" name="n" value="{len(rows)}"><input type="hidden" name="rate" value="{e(rate)}">'
+                  f'<input type="hidden" name="unit" value="{unit_code()}">' +
+                  ''.join(f'<input type="hidden" name="to{k}" value="{e(to)}"><input type="hidden" name="amt{k}" value="{e(amt)}">'
+                          for k, (to, amt) in enumerate(rows)))
+        pays = ''.join(f'<div class="item"><span class="ic out">↑</span><span class="t mono">{e(o["to"])}</span>'
+                       f'<span class="amt r">{amount_n(o["amount"])}</span><span class="d">{e(t("payment {n}", n=k + 1))}</span></div>'
+                       for k, o in enumerate(p['payments']))
+        change = (f'<div class="item"><span class="ic">↺</span><span class="t">{e(t("Change to a new vault"))}</span>'
+                  f'<span class="amt r plus">{amount_n(p["change"])}</span><span class="d">{e(t("stays in the wallet, protected"))}</span></div>'
+                  if p['change'] else '')
+        body = (f'<h1>{e(t("Check the spend"))}</h1><p class="mut">'
+                + t('<b>3. Review it.</b> Vault {i} holds {x}:', i=i, x=amount(p['coin']['value'])) + '</p>'
+                f'<div class="list">{pays}{change}'
+                f'<div class="item"><span class="ic out">%</span><span class="t">{e(t("Fee"))}</span><span class="amt r">{amount_n(p["fee"])}</span>'
+                f'<span class="d">{e(t("{r} sat/vB, up to {n} vB", r=num(p["fee_rate"]), n=count(p["most_vsize"])))}</span></div></div>'
+                f'<div class="hero"><div class="k">{e(t("Leaves the wallet"))}</div><div class="v">{amount_n(p["amount"] + p["fee"])}<small>{unit()}</small></div></div>'
+                f'<p class="note">{t("A vault is signed <b>only once</b>. Once signed, this spend is the only one it will have: if you do not send it, the money stays in the vault but you cannot make any other.")}</p>'
+                f'<form method="post" action="/send/{i}/sign">{self._csrf()}{hidden}<button class="btn wide">{e(t("Sign"))}</button></form>'
+                f'<form method="post" action="/send/{i}">{self._csrf()}{hidden}'
+                f'<button class="btn sec wide" name="action" value="edit">{e(t("Edit again"))}</button></form>')
+        self._page(t('Check'), body)
+
+    # ------------------------------------------------------------ vaults
+    def page_vaults(self, show):
+        s = self.app.scan()
+        vs = s['vaults']
+        show = show if show in ('balance', 'all') else 'balance'
+        pick = vs if show == 'all' else [v for v in vs if v['balance'] or v['status'] in ('signed', 'outgoing') + WARN]
+        tabs = ''.join(f'<a href="/vaults?show={k}" class="{"on" if k == show else ""}">{e(t(n))}</a>'
+                       for k, n in (('balance', 'With a balance'), ('all', 'All')))
+        items = ''.join(f'<a class="item" href="/vault/{v["index"]}">'
+                        f'<span class="ic{" bad" if v["status"] in WARN else "" if v["balance"] else " out"}">{v["index"]}</span>'
+                        f'<span class="t">Vault {v["index"]}{status(v["status"])}</span>'
+                        f'<span class="amt r">{amount_n(v["balance"]) if v["balance"] else ""}</span>'
+                        f'<span class="d mono">{e(v["address"])}</span></a>' for v in reversed(pick))
+        given = plural(len(vs), '{n} vault given', '{n} vaults given')
+        body = (f'<h1>Vaults</h1><p class="mut">{e(t("{given}, {n} with a balance, {x} among them all.", given=given, n=s["total"]["with_balance"], x=amount(s["total"]["balance"])))}</p>'
+                f'<div class="tabs">{tabs}</div>'
+                f'<div class="list">{items or self._empty(t("No vault with a balance"))}</div>')
+        self._page('Vaults', body)
+
+    def page_vault(self, i, done=None):
+        w = self.app.w
+        v = w.vault(i)
+        rows = ''
+        for c in v['coins']:
+            where = (t('{n} conf., block {h}', n=c['confirmations'], h=count(c['height'])) if c['height'] is not None
+                     else t('in the mempool'))
+            rows += (f'<div class="item"><span class="ic">↓</span><span class="t">{e(t("Input"))} {short(c["txid"])}:{c["vout"]}</span>'
+                     f'<span class="amt r plus">+{amount_n(c["value"])}</span><span class="d">{short_when(c.get("time"))} {e(where)}</span></div>')
+            if c['spent_by']:
+                mine = v['record'] and c['spent_by'] == v['record']['txid']
+                where = t('block {h}', h=count(c['spent_height'])) if c['spent_height'] is not None else t('in the mempool')
+                rows += (f'<div class="item"><span class="ic {"out" if mine else "bad"}">↑</span>'
+                         f'<span class="t">{e(t("Output" if mine else "Unknown output"))} {short(c["spent_by"])}</span>'
+                         f'<span class="amt r">−{amount_n(c["value"])}</span><span class="d">{short_when(c.get("spent_time"))} {e(where)}</span></div>')
+        msg = {'signed': t('Spend signed and saved. You can send it now.'),
+               'broadcast': t('Spend sent: it is in the mempool now.')}.get(done)
+        body = (f'<h1>Vault {i}{status(v["status"])}</h1>' + (f'<p class="note ok">{e(msg)}</p>' if msg else '') +
+                f'<p class="mut">{e(status_why(v["status"]))}</p><p class="mono">{e(v["address"])}</p>'
+                f'<h2>{e(t("Movements"))}</h2><div class="list">{rows or self._empty(t("No movements"))}</div>')
+        if v['status'] == 'protected':
+            body += f'<a class="btn wide" href="/send?v={i}">{e(t("Send from this vault"))}</a>'
+        r = v['record']
+        if r:
+            pays = ''.join(f'<dt>{e(t("Payments")) if k == 0 else ""}</dt><dd>'
+                           + t('{x} to {addr}', x=amount(o['amount']), addr=f'<span class="mono">{e(o["to"])}</span>') + '</dd>'
+                           for k, o in enumerate(payments_of(r)))
+            chg = (t('{x} to <a href="/vault/{v}">vault {v}</a>', x=amount(r['change']), v=r['change_vault'])
+                   if r['change_vault'] is not None else e(t('none')))
+            body += (f'<h2>{e(t("Signed spend"))}</h2><div class="card"><dl><dt>{e(t("Transaction"))}</dt><dd class="mono">{e(r["txid"])}</dd>{pays}'
+                     f'<dt>{e(t("Fee"))}</dt><dd>{amount(r["fee"])} ({count(r["vsize"])} vB)</dd><dt>{e(t("Change"))}</dt><dd>{chg}</dd>'
+                     + (f'<dt>{e(t("Origin"))}</dt><dd>{e(t(ORIGIN.get(r.get("recovered_by"), ORIGIN["change"])))}</dd>' if r.get('recovered') else
+                        f'<dt>{e(t("Search"))}</dt><dd>{e(t("{n} tries, {s} s", n=count(r["tries"]), s=num(r["seconds"])))}</dd>') + '</dl></div>')
+            if v['status'] == 'signed':
+                body += (f'<form method="post" action="/vault/{i}/broadcast">{self._csrf()}'
+                         f'<button class="btn wide">{e(t("Send it now ({net})", net=w.network))}</button></form>')
+            body += (f'<label class="f" style="margin-top:1rem">{e(t("Transaction in hex (to send it from your own node)"))}</label>'
+                     f'<textarea readonly>{e(r["hex"])}</textarea>')
+        body += (f'<p class="mut" style="margin-top:1.5rem"><a href="/lock/{i}">'
+                 f'{e(t("How to recover this vault with the PQSB tools"))}</a></p>')
+        self._page(f'Vault {i}', body)
+
+    def page_lock(self, i):
+        body = (f'<h1>{e(t("Vault {i} in the PQSB tools", i=i))}</h1><p>'
+                + t('The secrets of this vault come from the 12 words and are never shown here. To get its PQSB '
+                    '<span class="mono">lock.json</span>, in a terminal where the wallet runs:') + '</p>'
+                f'<p class="card mono">python3 -m pqsbw --network {e(self.app.w.network)} lock-json {i} vault-{i}.json</p>'
+                f'<p class="mut">{e(t("It writes it with permissions 600 and does not print it. It includes the signed spend, if there is one, so that the PQSB tools do not sign it again either."))}</p>')
+        self._page(f'Lock {i}', body)
+
+    # ------------------------------------------------------------ history
+    def page_history(self, kind='all', vault=None):
+        """Every transaction of the wallet, newest first and grouped by day, each one a row that opens in place
+        (<details>, no JavaScript). Filters: all, sent (spends, and spends this copy did not sign), received; and one
+        vault."""
+        s = self.app.scan()
+        base = EXPLORER.get(self.app.network)
+        kind = kind if kind in ('all', 'sent', 'received') else 'all'
+        hist = s['history']
+        shown = [h for h in hist if (kind == 'all' or (kind == 'received') == (h['kind'] == 'in'))
+                 and (vault is None or h['vault'] == vault)]
+
+        def url(k=kind, v=vault):
+            q = [f'kind={k}'] if k != 'all' else []
+            q += [f'vault={v}'] if v is not None else []
+            return '/history' + ('?' + '&amp;'.join(q) if q else '')
+        seg = ''.join(f'<a href="{url(k)}" class="{"on" if k == kind else ""}">{e(t(n))}</a>'
+                      for k, n in (('all', 'All'), ('sent', 'Sent'), ('received', 'Received')))
+        vs = sorted({h['vault'] for h in hist})
+        menu = f'<a href="{url(v=None)}" class="{"on" if vault is None else ""}">{e(t("All vaults"))}</a>' + ''.join(
+            f'<a href="{url(v=i)}" class="{"on" if i == vault else ""}">Vault {i}</a>' for i in vs)
+        drop = (f'<details class="drop"><summary>{e(t("All vaults")) if vault is None else f"Vault {vault}"}</summary>'
+                f'<div class="menu">{menu}</div></details>')
+        addr = {v['index']: v['address'] for v in s['vaults']}
+        bal, after = 0, {}                  # the wallet's balance after each movement, oldest first; a signed spend
+        for h in reversed(hist):            # not yet sent takes nothing out
+            if h['state'] != 'signed':
+                bal += h['amount']
+                after[id(h)] = bal
+        rows, day = '', None
+        for h in shown:
+            d = day_label(h['time'])
+            if d != day:
+                rows += ('</div>' if day is not None else '') + f'<div class="day">{e(d)}</div><div class="list">'
+                day = d
+            rows += self._history_row(h, base, addr, after.get(id(h)))
+        if day is not None:
+            rows += '</div>'
+        else:
+            rows = f'<div class="list">{self._empty(t("No movements yet") if not hist else t("No movements with this filter"))}</div>'
+        body = (f'<div class="hhead"><h1>{e(t("History"))}</h1><div class="seg">{seg}</div>{drop}</div>{rows}'
+                f'<p class="foot-note">{e(t("The amount of a sending is what leaves the wallet: the payments and the fee. ↺ is the change, which stays in a new vault. Tap a row to see its details."))}</p>')
+        self._page(t('History'), body)
+
+    def _history_row(self, h, base, addr, balance=None):
+        n = h['confirmations']
+        if h['state'] == 'signed':
+            state, dot, long = t('signed, not sent'), 'signed', t('Signed, not sent')
+        elif h['state'] == 'mempool':
+            state, dot, long = t('in the mempool'), 'mempool', t('In the mempool, not confirmed')
+        else:
+            state, dot = (f'{n}/6 conf.', 'conf') if n < 6 else ('', '')
+            long = t('{c}, block {h}', c=plural(n, '{n} confirmation', '{n} confirmations'), h=count(h['height']))
+        sub = ' · '.join(x for x in (when_hm(h['time']), state) if x)
+        sub = e(sub) + (f'<i class="dot {dot}"></i>' if dot else '')
+        v, chip, left = h['vault'], '<span class="nochip"></span>', ''
+        if h['kind'] == 'in':
+            ic, title = '<span class="ic">↓</span>', t('Received · Vault {v}', v=v)
+            left = (f'<span><span class="k">{e(t("Amount:"))}</span> {amount(h["amount"])}</span>'
+                    f'<span><span class="k">{e(t("To vault:"))}</span> <a href="/vault/{v}">Vault {v}</a>'
+                    f'<span class="to">{e(addr.get(v, ""))}</span></span>')
+        elif h['kind'] == 'out':
+            ic, title = '<span class="ic out">↑</span>', t('Sent · Vault {v}', v=v)
+            pays = h['payments']
+            for k, p in enumerate(pays):
+                left += (f'<span><span class="k">{e(t("Payment"))}{f" {k + 1}" if len(pays) > 1 else ""}:</span> {amount(p["amount"])}'
+                         f'<span class="to">{e(p["to"])}</span></span>')
+            rate = f' ({num(h["fee"] / h["vsize"], 1)} sat/vB)' if h.get('vsize') else ''
+            left += f'<span><span class="k">{e(t("Fee:"))}</span> {amount(h["fee"])}{rate}</span>'
+            if h['change_vault'] is not None:
+                chip = f'<span class="chip">↺ {amount_n(h["change"])} → Vault {h["change_vault"]}</span>'
+                left += (f'<span><span class="k">{e(t("Change:"))}</span> '
+                         + t('{x} to <a href="/vault/{v}">Vault {v}</a>', x=amount(h['change']), v=h['change_vault']) + '</span>')
+            else:
+                left += f'<span><span class="k">{e(t("Change:"))}</span> {e(t("none, everything was sent"))}</span>'
+        else:
+            ic, title = '<span class="ic bad">!</span>', t('Unknown output · Vault {v}', v=v)
+            left = (f'<span><span class="k">{e(t("Output:"))}</span> {amount(-h["amount"])}</span>'
+                    f'<span class="why">{e(status_why("elsewhere"))}.</span>')
+        if h['state'] == 'signed':
+            link = f'<span><a href="/vault/{v}">{e(t("Send it or copy its hex at vault {v} →", v=v))}</a></span>'
+        else:
+            link = (f'<span><a href="{e(base + h["txid"])}" target="_blank" rel="noopener noreferrer">{e(t("See it on mempool ↗"))}</a></span>'
+                    if base else '') + f'<span><a href="/vault/{v}">{e(t("See vault {v} →", v=v))}</a></span>'
+        right = (f'<span><span class="k">TxID:</span> <span class="txid" title="{e(t("one click selects it whole"))}">{e(h["txid"])}</span>'
+                 f'</span><span><span class="k">{e(t("State:"))}</span> {e(long)}</span>{link}')
+        amt = f'{signed_amount(h["amount"])} {unit()}'
+        bal = f'<span class="bal">{e(t("balance {x}", x=amount_n(balance)))}</span>' if balance is not None else ''
+        return (f'<details class="hx"><summary>{ic}<span class="hd"><span class="t">{e(title)}</span><span class="sub">{sub}</span></span>'
+                f'{chip}<span class="amtc"><span class="amt{" plus" if h["amount"] > 0 else ""}">{amt}</span>{bal}</span>'
+                f'<span class="chev">›</span></summary>'
+                f'<div class="det"><div>{left}</div><div>{right}</div></div></details>')
+
+
+def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en'):
+    """wallets: [(network, folder, node)], the first being the network the page opens on. hosts: the host:port the
+    browser writes in its address bar (all others are refused); the first goes in the URL, written to url_file."""
+    for _, d, _ in wallets:
+        os.makedirs(d, mode=0o700, exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(url_file)), mode=0o700, exist_ok=True)
+    old = [os.path.join(d, 'web-url.txt') for _, d, _ in wallets]      # up to 0.4 each network had its own page
+    token = None
+    for path in [url_file] + old[:1]:       # the same token after a restart: the browser's cookie stays good
+        try:
+            m = re.fullmatch(r'http://[^/]+/\?t=([A-Za-z0-9_-]{24,})', open(path).read().strip())
+        except FileNotFoundError:
+            continue
+        if m:
+            token = m.group(1)
+            break
+    site = Site([App(d, n, node) for n, d, node in wallets], port, token, hosts=hosts, lang=lang)
+    Handler.site = site
+    httpd = ThreadingHTTPServer((listen, port), Handler)
+    _write_private(url_file, f'http://{site.hosts[0]}/?t={site.token}\n')
+    for path in old:
+        if os.path.abspath(path) != os.path.abspath(url_file) and os.path.exists(path):
+            os.remove(path)
+    nets = ', '.join(f'{a.network} ({"a wallet" if a.w else "no wallet yet"})' for a in site.apps.values())
+    print(f'listening on {listen}:{port} for {nets}; the URL with its token is in {url_file}', flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
