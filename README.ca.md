@@ -1,52 +1,31 @@
 # pqsb-wallet
 
-**Una cartera de Bitcoin senzilla i protegida contra els ordinadors quàntics, que es pot fer servir avui.** Cada sat
-entra en un vault SegWit de [PQSB](https://github.com/EspressoSystems/PQSB) (Practical Quantum Safe Bitcoin)
-d'Espresso Systems, s'hi queda i en surt, i el canvi va a un vault nou. Ni una sola adreça normal.
+**Una cartera de Bitcoin senzilla i protegida contra els ordinadors quàntics, que es pot fer servir avui.** 
 
-Com que fa servir SegWit PQSB (`p2wsh-tags`, nivell 80), les seves despeses caben dins els límits estàndard de
-retransmissió de P2WSH: no cal cap soft fork, i els nodes de Bitcoin les retransmeten i les validen avui mateix, a
-regtest, signet i mainnet.
+Cada satentra en un vault SegWit de [PQSB](https://github.com/EspressoSystems/PQSB) (Practical Quantum Safe Bitcoin) d'Espresso Systems, s'hi queda i en surt, i el canvi va a un vault nou. Ni una sola adreça normal.
+
+Com que fa servir SegWit PQSB (`p2wsh-tags`, nivell 80), les seves despeses caben dins els límits estàndard de retransmissió de P2WSH: no cal cap soft fork, i els nodes de Bitcoin les retransmeten i les validen avui mateix, a regtest, signet i mainnet.
 
 [English](README.md)
 
-> **Experimental i sense auditar. Posa-hi només el que et puguis permetre perdre.** Ningú no ha revisat aquest codi, ni
-> el disseny i el codi de PQSB en què es basa, i les 12 paraules es guarden en clar a la màquina on corre. Mainnet hi
-> és perquè puguis provar-la amb bitcoin de veritat (només quantitats petites). Prova-la abans a signet, on les monedes
-> són gratis.
+> **Experimental i sense auditar. Posa-hi només el que et puguis permetre perdre.** Ningú no ha revisat aquest codi, ni el disseny i el codi de PQSB en què es basa, i les 12 paraules es guarden en clar a la màquina on corre. Mainnet hi és perquè puguis provar-la amb bitcoin de veritat (només quantitats petites). Prova-la abans a signet, on les monedes són gratis.
 
 ## Què fa
 
-- **La còpia de sempre: 12 paraules.** Una frase BIP39 estàndard genera, de manera determinista, milers de vaults
-  postquàntics amb una derivació congelada i amb vectors de prova (`pqsb-wallet/v1`, vegeu
-  [docs/DERIVATION.md](docs/DERIVATION.md)). La derivació és pròpia d'aquest projecte: altres carteres no trobaran
-  aquests vaults.
-- **Es restaura amb les paraules, sense descarregar res.** Els saldos, l'historial i les despeses es reconstrueixen de
-  la cadena, a través d'un servidor Esplora (per defecte, mempool.space a signet i Blockstream a mainnet) o del teu
-  node Bitcoin Core. Amb les 12 paraules n'hi ha prou.
-- **Una despesa per vault, sense excepcions.** Un vault PQSB només es pot signar un cop: una segona signatura en
-  revelaria més secrets. Una despesa paga els destinataris i envia el canvi a un vault nou. La cartera desa cada
-  despesa abans de mostrar-la, i no signa mai un vault dos cops.
-- **Comprovada abans d'emetre-la.** Cada transacció passa pel model de l'script de PQSB, per la biblioteca de consens
-  de Bitcoin Core i per les regles de retransmissió de P2WSH abans que la cartera la desi.
-- **Web sense JavaScript i línia d'ordres.** Saldos, rebre amb codi QR, enviar, cada vault en detall i un historial per
-  dies amb filtres i el saldo després de cada moviment. Es pot canviar la xarxa (`regtest`, `signet`, `mainnet`),
-  l'idioma (català, anglès), la unitat (`sats`, `BTC`) i el servidor de la cadena, o fer-ho tot des de la línia
-  d'ordres.
+- **La còpia de sempre: 12 paraules.** Una frase BIP39 estàndard genera, de manera determinista, milers de vaults postquàntics amb una derivació congelada i amb vectors de prova (`pqsb-wallet/v1`, vegeu
+  [docs/DERIVATION.md](docs/DERIVATION.md)). La derivació és pròpia d'aquest projecte: altres carteres no trobaran aquests vaults.
+- **Es restaura amb les paraules, sense descarregar res.** Els saldos, l'historial i les despeses es reconstrueixen de la cadena, a través d'un servidor Esplora (per defecte, mempool.space a signet i Blockstream a mainnet) o del teu node Bitcoin Core. Amb les 12 paraules n'hi ha prou.
+- **Una despesa per vault, sense excepcions.** Un vault PQSB només es pot signar un cop: una segona signatura en revelaria més secrets. Una despesa paga els destinataris i envia el canvi a un vault nou. La cartera desa cada despesa abans de mostrar-la, i no signa mai un vault dos cops.
+- **Comprovada abans d'emetre-la.** Cada transacció passa pel model de l'script de PQSB, per la biblioteca de consens de Bitcoin Core i per les regles de retransmissió de P2WSH abans que la cartera la desi.
+- **Web sense JavaScript i línia d'ordres.** Saldos, rebre amb codi QR, enviar, cada vault en detall i un historial per dies amb filtres i el saldo després de cada moviment. Es pot canviar la xarxa (`regtest`, `signet`, `mainnet`), l'idioma (català, anglès), la unitat (`sats`, `BTC`) i el servidor de la cadena, o fer-ho tot des de la línia d'ordres.
 - **Sense dependre'n.** Exporta qualsevol vault amb `lock-json` i gestiona'l amb les eines de PQSB.
 
 ## Com funciona avui
 
 La majoria de propostes postquàntiques per a Bitcoin necessiten canvis al protocol que encara són lluny.
-`pqsb-wallet` fa servir **SegWit PQSB**, que construeix cada vault com un script P2WSH estàndard de 2.686 bytes que
-cap dins els límits de retransmissió d'avui: no cal cap canvi de consens. El paper i el codi de PQSB expliquen la
-construcció i per què és segura davant dels ordinadors quàntics.
+`pqsb-wallet` fa servir **SegWit PQSB**, que construeix cada vault com un script P2WSH estàndard de 2.686 bytes que cap dins els límits de retransmissió d'avui: no cal cap canvi de consens. El paper i el codi de PQSB expliquen la construcció i per què és segura davant dels ordinadors quàntics.
 
-Al nivell 80, l'anàlisi de PQSB situa la falsificació d'una despesa en uns 2^80 de feina clàssica, mentre que signar
-en demana uns 2^27,5 intents de mitjana (uns 185 milions): uns quants segons en un portàtil recent o en quatre nuclis
-x86 amb les extensions SHA, segons les xifres d'Espresso. Ja s'han minat a mainnet despeses de cadenats SegWit PQSB
-anteriors; les del cadenat d'aquesta cartera, el de les etiquetes, s'han minat a signet, que té les mateixes regles de
-retransmissió.
+Al nivell 80, l'anàlisi de PQSB situa la falsificació d'una despesa en uns 2^80 de feina clàssica, mentre que signar en demana uns 2^27,5 intents de mitjana (uns 185 milions): uns quants segons en un portàtil recent o en quatre nuclis x86 amb les extensions SHA, segons les xifres d'Espresso. Ja s'han minat a mainnet despeses de cadenats SegWit PQSB anteriors; les del cadenat d'aquesta cartera, el de les etiquetes, s'han minat a signet, que té les mateixes regles de retransmissió.
 
 ## Provar-la amb Docker
 
