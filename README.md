@@ -1,46 +1,28 @@
 # pqsb-wallet
 
-**A simple, post-quantum protected Bitcoin wallet—usable today.** Every sat comes into a SegWit vault from
-[PQSB](https://github.com/EspressoSystems/PQSB) (Practical Quantum Safe Bitcoin) by Espresso Systems, rests there and
-leaves from it, and the change goes to a new vault. Not a single ordinary address.
+**A simple, post-quantum protected Bitcoin wallet—usable today.** 
+Every sat comes into a SegWit vault from[PQSB](https://github.com/EspressoSystems/PQSB) (Practical Quantum Safe Bitcoin) by Espresso Systems, rests there and leaves from it, and the change goes to a new vault. Not a single ordinary address.
 
-Because it uses SegWit PQSB (`p2wsh-tags`, level 80), its spends fit the standard P2WSH relay limits: no soft fork is
-needed, and Bitcoin nodes relay and validate them today, on regtest, signet and mainnet.
+Because it uses SegWit PQSB (`p2wsh-tags`, level 80), its spends fit the standard P2WSH relay limits: no soft fork is needed, and Bitcoin nodes relay and validate them today, on regtest, signet and mainnet.
 
 [Català](README.ca.md)
 
-> **Experimental & not audited. Put in only what you can afford to lose.** Nobody has reviewed this code—nor the PQSB
-> design and implementation it builds on—and the 12 words are stored in cleartext on the machine running it. Mainnet
-> is enabled so you can test with real bitcoin (small amounts only). Try it on signet first, where coins are free.
+> **Experimental & not audited. Put in only what you can afford to lose.** Nobody has reviewed this code—nor the PQSB design and implementation it builds on—and the 12 words are stored in cleartext on the machine running it. Mainnet is enabled so you can test with real bitcoin (small amounts only). Try it on signet first, where coins are free.
 
 ## What it does
 
-- **Familiar 12-word backup.** One standard BIP39 phrase deterministically generates thousands of post-quantum vaults
-  through a frozen, test-vectored derivation (`pqsb-wallet/v1`, see [docs/DERIVATION.md](docs/DERIVATION.md)). The
-  derivation is this project's own: other wallets will not find these vaults.
-- **Restore from the words, nothing to download.** Balances, history and past spends are rebuilt from the chain,
-  through an Esplora server (by default mempool.space on signet, Blockstream on mainnet) or your own Bitcoin Core
-  node. Your 12 words are all you need.
-- **One spend per vault, enforced.** A PQSB vault can be signed only once: a second signature would reveal more of its
-  secrets. A spend pays your recipients and sends the change to a fresh vault. The wallet records every spend before
-  showing it, and refuses to sign any vault twice.
-- **Verified before broadcast.** Every transaction is checked against PQSB's script model, Bitcoin Core's consensus
-  library and the P2WSH relay rules before the wallet even saves it.
-- **Zero-JavaScript web UI & CLI.** Balances, receive with a QR code, send, every vault in detail, and a daily history
-  with filters and the running balance. Switch networks (`regtest`, `signet`, `mainnet`), languages (English,
-  Catalan), units (`sats`, `BTC`) and the chain server—or run everything from the command line.
+- **Familiar 12-word backup.** One standard BIP39 phrase deterministically generates thousands of post-quantum vaults through a frozen, test-vectored derivation (`pqsb-wallet/v1`, see [docs/DERIVATION.md](docs/DERIVATION.md)). The derivation is this project's own: other wallets will not find these vaults.
+- **Restore from the words, nothing to download.** Balances, history and past spends are rebuilt from the chain, through an Esplora server (by default mempool.space on signet, Blockstream on mainnet) or your own Bitcoin Core node. Your 12 words are all you need.
+- **One spend per vault, enforced.** A PQSB vault can be signed only once: a second signature would reveal more of its secrets. A spend pays your recipients and sends the change to a fresh vault. The wallet records every spend before showing it, and refuses to sign any vault twice.
+- **Verified before broadcast.** Every transaction is checked against PQSB's script model, Bitcoin Core's consensus library and the P2WSH relay rules before the wallet even saves it.
+- **Zero-JavaScript web UI & CLI.** Balances, receive with a QR code, send, every vault in detail, and a daily history with filters and the running balance. Switch networks (`regtest`, `signet`, `mainnet`), languages (English, Catalan), units (`sats`, `BTC`) and the chain server—or run everything from the command line.
 - **No lock-in.** Export any vault with `lock-json` and take it over with PQSB's own tools.
 
 ## How it works today
 
-Most post-quantum proposals for Bitcoin need protocol changes that are years away. `pqsb-wallet` uses **SegWit
-PQSB**, which builds each vault as a standard 2,686-byte P2WSH script that fits today's relay limits: no consensus
-change needed. PQSB's paper and code explain the construction and why it is quantum safe.
+Most post-quantum proposals for Bitcoin need protocol changes that are years away. `pqsb-wallet` uses **SegWit PQSB**, which builds each vault as a standard 2,686-byte P2WSH script that fits today's relay limits: no consensuschange needed. PQSB's paper and code explain the construction and why it is quantum safe.
 
-At level 80, PQSB's analysis puts forging a spend at about 2^80 classical work, while signing takes about 2^27.5
-expected tries (some 185 million): a few seconds on a recent laptop or on four x86 cores with the SHA extensions, by
-Espresso's figures. Spends of earlier SegWit PQSB locks have been mined on mainnet; spends of this wallet's lock, the
-one with tags, have been mined on signet, whose relay rules are the same.
+At level 80, PQSB's analysis puts forging a spend at about 2^80 classical work, while signing takes about 2^27.5 expected tries (some 185 million): a few seconds on a recent laptop or on four x86 cores with the SHA extensions, by Espresso's figures. Spends of earlier SegWit PQSB locks have been mined on mainnet; spends of this wallet's lock, the one with tags, have been mined on signet, whose relay rules are the same.
 
 ## Try it with Docker
 
