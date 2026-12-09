@@ -1,5 +1,21 @@
 # Changes
 
+## 0.8.4
+
+Safety fixes:
+
+- Close asks every server it asks before signing whether each spend has its confirmations: one server that says a
+  spend in the mempool is confirmed is not enough to erase its record. It also removes job files a dead signing
+  left, and says that the chain server chosen in Preferences stays.
+- A spend signed and not sent no longer makes room for more empty addresses: only a vault paid on the chain breaks
+  the row of 19.
+- Every Esplora answer in an unexpected form (a list of transactions, the fee estimates) gives a message, not an
+  internal error; 0.8.2 covered only some.
+- A spend record that cannot be read says that the whole wallet stops, and what to do.
+- Stopping the page removes the job files of the vaults it signs, not those of a signing by another process in the
+  same folder.
+- Tests for every check of the second opinion, of recovered spends and of stopping the page.
+
 ## 0.8.3
 
 Safety fixes:

@@ -65,8 +65,13 @@ test in `test_regtest` (the wallet) or `test_web` (the page). In the container: 
 
 - **A vault is spent once.** A second signature of the same vault would reveal more of its openings. The spend is
   written to `vaults/N.json` before it is shown, and `plan` and `spend` refuse a vault that has one.
-- **Close is refused while a spend is signed and not sent:** no restore could know it, and the vault would be
-  signed again.
+- **Close is refused while a spend is signed and not settled**: not sent, or sent with fewer confirmations than
+  `SETTLED` asks (1 on the test networks, 6 on mainnet), as every server of `chain.witnesses` shows it
+  (`_settled_everywhere`). No restore could know such a spend, and the vault would be signed again.
+- **Only the plan that was checked is signed.** `spend` makes the plan again under the vault's lock, and refuses one
+  whose `plan_id` (coin, outputs, fee, change) is not the one the summary showed, or a high fee without its yes.
+- **No new address while the last `GAP - 1` handed out are empty on the chain** (`unpaid`, `Unpaid`): a restore
+  looks `GAP` vaults past the last one used. A vault waiting for change counts as empty until its spend is mined.
 - **No one server decides a signature.** `Wallet._second_opinion` asks every server of `chain.witnesses` before
   signing (both of a `Failover`; for a single Esplora server not marked `esplora_mine`, the network's default ones
   too) for the coin (`unspent`) and the vault's whole history (exactly that one coin). A spend read from the chain

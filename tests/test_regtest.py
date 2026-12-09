@@ -13,7 +13,7 @@ import time
 
 from pqsbw import bip39
 from pqsbw.chain import Bitcoind, ChainError, Esplora, Failover, _esplora_tx, network_of
-from pqsbw.wallet import GAP, RESTORE_GAP, Wallet, WalletError
+from pqsbw.wallet import GAP, RESTORE_GAP, Unpaid, Wallet, WalletError, plan_id
 from qsb2 import p2wsh_tags
 from qsb2.tx import Input, Tx, parse_tx
 
@@ -59,9 +59,9 @@ def status(w, i):
 
 class Liar:
     """A chain source that says the coins of one script are worth `times` as much, and sends their funding
-    transactions with that amount written in."""
-    def __init__(self, node, spk, times):
-        self.node, self.spk, self.times = node, spk, times
+    transactions with that amount written in (unless not hex_too: the real ones)."""
+    def __init__(self, node, spk, times, hex_too=True):
+        self.node, self.spk, self.times, self.hex_too = node, spk, times, hex_too
 
     def history(self, spks, start=0):
         h = self.node.history(spks, start)
@@ -70,6 +70,8 @@ class Liar:
         return h
 
     def tx_hex(self, txid, block=None):
+        if not self.hex_too:
+            return self.node.tx_hex(txid, block)
         tx = parse_tx(bytes.fromhex(self.node.tx_hex(txid, block)))
         tx.outputs = [(v * self.times if spk == self.spk else v, spk) for v, spk in tx.outputs]
         return tx.serialize().hex()
@@ -115,6 +117,36 @@ class Forger:
             c.update(spent_by=self.tx.txid(), spent_height=c['height'], spent_time=c['time'],
                      spent_tx=dict(hex=self.tx.serialize().hex(), vsize=self.tx.vsize(),
                                    outputs=[(v, s.hex(), None) for v, s in self.tx.outputs]))
+        return h
+
+    def __getattr__(self, name):
+        return getattr(self.node, name)
+
+
+class Unsure:
+    """A chain source whose answer about one coin (unspent) has `change` written over it."""
+    def __init__(self, node, txid, change):
+        self.node, self.txid, self.change = node, txid, change
+
+    def unspent(self, txid, vout):
+        got = self.node.unspent(txid, vout)
+        return dict(got, **self.change) if got and txid == self.txid else got
+
+    def __getattr__(self, name):
+        return getattr(self.node, name)
+
+
+class Settled:
+    """A chain source that says every spend in the mempool was mined ten blocks ago."""
+    def __init__(self, node):
+        self.node = node
+
+    def history(self, spks, start=0):
+        h = self.node.history(spks, start)
+        for cs in h.values():
+            for c in cs:
+                if c['spent_by'] and c['spent_height'] is None:
+                    c['spent_height'] = self.node.tip() - 9
         return h
 
     def __getattr__(self, name):
@@ -193,6 +225,8 @@ def main():
         assert w.plan(0, [(to, 50_000)], fee_rate=2)['high_fee'] == []
         refused(lambda: w.spend(0, [(to, 1_000)], 2), 'is high (share)')
         refused(lambda: w.spend(0, [(to, 50_000)], 2, expect='0' * 32), 'not the one you checked')
+        checked = plan_id(w.plan(0, [(to, 50_000)], fee_rate=2))     # the same payments at another rate: another fee
+        refused(lambda: w.spend(0, [(to, 50_000)], 3, expect=checked), 'not the one you checked')
         wf = Wallet(os.path.join(tmp, 'a'), Estimate(node, 0.4))     # under 1: counts as 1, the least it signs
         assert [k for k, _ in wf.plan(0, [(to, 50_000)], fee_rate=11)['high_fee']] == ['times']
         assert wf.plan(0, [(to, 50_000)], fee_rate=9)['high_fee'] == []
@@ -215,6 +249,8 @@ def main():
         wl = Wallet(os.path.join(tmp, 'a'), Liar(node, w.spk(1), 10))
         assert wl.vault(1)['balance'] == 500_000
         refused(lambda: wl.spend(1, [(to, 100_000)]), 'not the one it names')
+        wl = Wallet(os.path.join(tmp, 'a'), Liar(node, w.spk(1), 10, hex_too=False))   # the real funding transaction
+        refused(lambda: wl.spend(1, [(to, 100_000)]), 'does not pay this vault')
         assert w.record(1) is None and status(w, 1) == 'protected' and w.issued == 2, (w.record(1), w.issued)
         print('a chain source that lies about an amount: ok (nothing signed)')
 
@@ -523,6 +559,95 @@ def main():
         refused(lambda: wd.spend(j, [(to, 10_000)], 2), 'shows 2 coins paid to vault')
         assert wh.record(j) is None
         print('a second payment one server hides is seen: ok')
+
+        # a spend signed and not sent does not make room for more empty addresses: a restore sees only the chain
+        for _ in range(GAP + 5):
+            try:
+                wh.receive(new=True)
+            except Unpaid:
+                break
+        else:
+            raise AssertionError('no limit on new addresses')
+        r1 = wh.spend(1, [(to, 10_000)], 2)
+        assert r1['change_vault'] == wh.issued - 1, (r1['change_vault'], wh.issued)
+        refused(lambda: wh.receive(new=True), 'have not been paid yet')
+        print('a spend not sent does not reset the address limit: ok')
+
+        # what each source says of a coin: unspent until spent, in the mempool or in a block
+        from tests.esplora_fake import FakeEsplora
+        fake = FakeEsplora(node)
+        try:
+            ex = Esplora(fake.url, 'regtest')
+            c1, c0, c2 = (wh.vault(k)['coins'][0] for k in (1, 0, 2))
+            want = dict(value=c1['value'], script=wh.spk(1).hex(), confirmed=True)
+            assert node.unspent(c1['txid'], c1['vout']) == ex.unspent(c1['txid'], c1['vout']) == want
+            wh.broadcast(1)
+            assert node.unspent(c1['txid'], c1['vout']) is None and ex.unspent(c1['txid'], c1['vout']) is None
+            assert node.unspent(c0['txid'], c0['vout']) is None and ex.unspent(c0['txid'], c0['vout']) is None
+            print('unspent, on a node and an Esplora server: ok')
+
+            # Close asks every server: a first one that says the spend in the mempool is confirmed is not enough
+            refused(lambda: Wallet(os.path.join(tmp, 'h'), Failover(Settled(node), node)).forget(),
+                    'does not show the spend of vault 1 with 1 confirmation yet')
+            assert os.path.exists(os.path.join(tmp, 'h', 'seed.json')) and wh.record(1)
+            mine()
+            print('Close asks every server about the confirmations: ok')
+
+            # the second opinion also wants the coin confirmed, with its amount and script, from every server
+            hw = os.path.join(tmp, 'h')
+            for change in ({'confirmed': False}, {'value': c2['value'] + 1}, {'script': '00' * 34}):
+                refused(lambda: Wallet(hw, Failover(node, Unsure(node, c2['txid'], change))).spend(2, [(to, 10_000)], 2),
+                        'does not show the coin of vault 2 confirmed and unspent')
+            assert wh.record(2) is None
+            print('the second opinion compares every part of the coin: ok')
+
+            # a spend read from the chain is the one it names, and its witness ends with the vault's script
+            c0 = wh.vault(0)['coins'][0]
+            assert wh._signed_with_words(0, c0) is not None
+            assert wh._signed_with_words(0, dict(c0, spent_by='00' * 32)) is None
+            t0 = parse_tx(bytes.fromhex(c0['spent_tx']['hex']))
+            t0.inputs[0].witness[-1] = t0.inputs[0].witness[-1] + b'\x00'      # the txid does not cover the witness
+            assert t0.txid() == c0['spent_by']
+            assert wh._signed_with_words(0, dict(c0, spent_tx=dict(c0['spent_tx'], hex=t0.serialize().hex()))) is None
+            print('a recovered spend is checked part by part: ok')
+
+            # Esplora answers in another shape: a clear ChainError, or no estimate
+            fake.mangle = lambda txs: [dict(t, status=dict(t['status'], block_height='x')) if t['status'].get('confirmed')
+                                       else t for t in txs]
+            refused_chain = lambda: ex.history([wh.spk(0)])
+            for mangle in (fake.mangle, lambda txs: {'error': 'x'}, lambda txs: ['x']):
+                fake.mangle = mangle
+                try:
+                    refused_chain()
+                except ChainError as e:
+                    assert 'in a form no Esplora server gives' in str(e), e
+                else:
+                    raise AssertionError('an Esplora answer in another shape was taken')
+            fake.mangle = None
+            for fees in ([1, 2], {'6': 'x'}, {'6': -1}, 'x'):
+                fake.fees = fees
+                assert ex.fee_rate() is None, fees
+            print('Esplora answers in another shape: ok')
+        finally:
+            fake.close()
+
+        # a spend record that cannot be read stops the whole wallet, and says so
+        shutil.copytree(os.path.join(tmp, 'h'), os.path.join(tmp, 'h2'))
+        with open(os.path.join(tmp, 'h2', 'vaults', '0.json'), 'r+') as f:
+            f.truncate(40)
+        refused(lambda: Wallet(os.path.join(tmp, 'h2'), node).scan(), 'the whole wallet stops here')
+        print('a record that cannot be read: ok')
+
+        # Close removes job files a dead signing left
+        jd = os.path.join(tmp, 'h', 'vaults', '7.jobs')
+        os.makedirs(jd, mode=0o700)
+        open(os.path.join(jd, 'x.qsbjob'), 'w').write('secret')
+        Wallet(os.path.join(tmp, 'h'), node)         # opening removes them already: put them back, as a crash would
+        os.makedirs(jd, mode=0o700)
+        open(os.path.join(jd, 'x.qsbjob'), 'w').write('secret')
+        wh.forget()
+        assert not os.path.exists(jd) and not os.path.exists(os.path.join(tmp, 'h', 'seed.json'))
+        print('Close leaves no job files: ok')
 
         # another phrase sees none of it
         Wallet.create(os.path.join(tmp, 'c'), 'regtest', bip39.new_phrase())

@@ -26,6 +26,7 @@ else the config's (pqsbw/config.py).
 import base64
 import http.client
 import json
+import math
 import os
 import threading
 import time
@@ -294,12 +295,20 @@ class Esplora:
     def _txs(self, addr):
         """Every transaction that pays or spends from addr: the mempool's and the first page of the chain's, then
         the chain's older pages."""
-        txs = self._json(f'/address/{addr}/txs', here=True)
-        page = [t for t in txs if t.get('status', {}).get('confirmed')]
+        txs = self._page(f'/address/{addr}/txs')
+        page = [t for t in txs if t['status'].get('confirmed')]
         while len(page) >= self.PAGE:
-            page = self._json(f'/address/{addr}/txs/chain/{page[-1]["txid"]}', here=True)
+            page = self._page(f'/address/{addr}/txs/chain/{page[-1]["txid"]}')
             txs += page
         return txs
+
+    def _page(self, path):
+        """A list of transactions, each in the shape of an Esplora one, or ChainError."""
+        got = self._json(path, here=True)
+        if not isinstance(got, list) or not all(_esplora_tx(t) for t in got):
+            raise ChainError(f'{public_url(self.url)}: a list of transactions in a form no Esplora server gives '
+                             f'({str(got)[:120]})')
+        return got
 
     def history(self, spks, start=0):
         want = {bytes(s).hex(): bytes(s) for s in spks}
@@ -314,9 +323,6 @@ class Esplora:
                 got.update((t['txid'], t) for t in txs)
             if self.tip() == tip:
                 break
-        for t in got.values():
-            if not _esplora_tx(t):
-                raise ChainError(f'{public_url(self.url)}: a transaction in a form no Esplora server gives ({str(t)[:120]})')
         seen = int(time.time())             # a transaction in the mempool: when this wallet saw it
         rows = []
         for tx in got.values():
@@ -372,8 +378,12 @@ class Esplora:
             est = self._json('/fee-estimates')
         except ChainError:
             return None
-        near = [k for k in est if k.isdigit() and int(k) >= 6]
-        return float(est[min(near, key=int)]) if near else None
+        try:                                # an answer in another shape: no estimate, as with none
+            near = [k for k in est if k.isdigit() and int(k) >= 6]
+            r = float(est[min(near, key=int)]) if near else None
+        except (TypeError, ValueError, AttributeError):
+            return None
+        return r if r is not None and math.isfinite(r) and r > 0 else None
 
 
 

@@ -267,6 +267,8 @@ CA = {
     'A server alone could make up a coin: before signing, the wallet also asks {who} about it.':
         "Un servidor sol podria inventar-se una moneda: abans de signar, la cartera també en pregunta a {who}.",
     ' and ': ' i ',
+    'The chain server chosen in Preferences stays, for the next wallet of this network.':
+        'El servidor de la cadena triat a Preferències es queda, per a la pròxima cartera d\'aquesta xarxa.',
     'This network has no default server to ask too: the wallet believes this one alone.':
         "Aquesta xarxa no té cap servidor per defecte a qui preguntar també: la cartera es creu aquest sol.",
     'Marked as your own server: the wallet believes it alone.':

@@ -115,6 +115,7 @@ class Wallet:
         self._seed = bip39.seed(d['phrase'], d.get('passphrase', ''))
         self._locks = {}
         self.last = None                        # the last scan
+        self._signing = set()                   # the vaults this process is signing now
         self.clean_jobs()
 
     @staticmethod
@@ -171,6 +172,8 @@ class Wallet:
             need = SETTLED.get(self.network, 1)
             raise WalletError('sent but not confirmed yet' + (f' ({need} confirmations)' if need > 1 else '') +
                               ': vault ' + ', '.join(map(str, waiting)))
+        self._settled_everywhere()
+        self.clean_jobs()                   # job files a dead signing left: they hold a vault's secrets
         with self._flock(os.path.join(self.dir, 'state.lock'), wait=True):   # a crash from here on leaves a wallet
             st = self._state()                                                # that adopts the chain's spends again
             st['adopt'] = True
@@ -184,18 +187,41 @@ class Wallet:
                 os.unlink(os.path.join(self.dir, name))
         self._seed, self._locks, self.last = None, {}, None
 
+    def _settled_everywhere(self):
+        """Every server asked before signing (chain.witnesses) must show each spend this copy signed with the
+        confirmations SETTLED asks, before the wallet closes: one server that lies or follows a branch about to be
+        dropped is not enough to erase the record that keeps a vault from being signed twice."""
+        need = SETTLED.get(self.network, 1)
+        records = {i: r for i, r in self._records().items() if r}
+        if not records:
+            return
+        spks = {i: self.spk(i) for i in records}
+        for src in witnesses(self.node, self.network):
+            try:
+                tip = src.tip()
+                h = src.history(list(spks.values()), self.birth)
+            except ChainError as e:
+                raise WalletError(f'{src.describe()} could not confirm the spends of this wallet ({e}): it was not '
+                                  f'closed. Try again in a while') from None
+            for i, r in records.items():
+                c = next((c for c in h.get(spks[i], []) if (c['txid'], c['vout']) == (r['coin']['txid'], r['coin']['vout'])), None)
+                if not c or not c['spent_by'] or c['spent_height'] is None or tip - c['spent_height'] + 1 < need:
+                    raise WalletError(f"{src.describe()} does not show the spend of vault {i} with {need} "
+                                      f"confirmation{'s' if need > 1 else ''} yet: it was not closed")
+
     # ------------------------------------------------------------ vaults
     def clean_jobs(self, force=False):
         """Remove the solver's job files that a signing left behind when its process died: they hold the secrets of
-        their vault. Only those of vaults no one is signing now (their lock is free), unless force: this process is
-        stopping, and the signing holding a lock is its own."""
+        their vault. Only those of vaults no one is signing now (their lock is free), and with force those this process
+        signs too: it is stopping. Another process's signing keeps its files."""
         vaults = os.path.join(self.dir, 'vaults')
         for name in os.listdir(vaults) if os.path.isdir(vaults) else ():
             d = os.path.join(vaults, name)
             if not name.endswith('.jobs') or not name[:-5].isdigit() or not os.path.isdir(d):
                 continue
             try:
-                with contextlib.nullcontext() if force else self._flock(os.path.join(vaults, f'{name[:-5]}.lock')):
+                ours = force and int(name[:-5]) in self._signing
+                with contextlib.nullcontext() if ours else self._flock(os.path.join(vaults, f'{name[:-5]}.lock')):
                     for f in os.scandir(d):
                         if f.name.endswith('.qsbjob') and f.is_file(follow_symlinks=False):
                             with contextlib.suppress(FileNotFoundError):
@@ -257,8 +283,9 @@ class Wallet:
         try:
             return _read_json(self._record_path(i))
         except ValueError:                  # written all at once, so only a failing disk does this
-            raise WalletError(f'{self._record_path(i)} cannot be read (a damaged disk?): vault {i} is neither shown nor '
-                              f'signed until it is fixed') from None
+            raise WalletError(f'{self._record_path(i)} cannot be read (a damaged disk?): the whole wallet stops here, so '
+                              f'that vault {i} is never signed a second time. Fix the disk; or, once every spend of this '
+                              f'wallet is confirmed, import the words into a new folder') from None
 
     def _record_path(self, i):
         return os.path.join(self.dir, 'vaults', f'{i}.json')
@@ -269,6 +296,14 @@ class Wallet:
             if name.endswith('.json') and name[:-5].isdigit():
                 out[int(name[:-5])] = self.record(int(name[:-5]))
         return out
+
+    @contextlib.contextmanager
+    def _signs(self, i):
+        self._signing.add(i)
+        try:
+            yield
+        finally:
+            self._signing.discard(i)
 
     @contextlib.contextmanager
     def _flock(self, path, wait=False):
@@ -491,15 +526,15 @@ class Wallet:
         own = self._own_vaults()
         return {own[s] for s in spks if s in own}
 
-    def unpaid(self, reserved=None):
-        """How many of the vaults handed out last, in a row, are still empty (never paid, never signed, not waiting
-        for change), counting up to GAP - 1: from there on a restore might not see the next one."""
-        reserved = self._reserved() if reserved is None else reserved
+    def unpaid(self):
+        """How many of the vaults handed out last, in a row, are still empty on the chain, counting up to GAP - 1:
+        from there on a restore might not see the next one. A restore sees only the chain, so a vault waiting for the
+        change of a spend not sent yet counts as empty until that spend is on the chain."""
         last = list(range(max(0, self.issued - (GAP - 1)), self.issued))
         h = self.node.history([self.spk(j) for j in last], self.birth) if last else {}
         n = 0
         for j in reversed(last):
-            if j in reserved or h[self.spk(j)]:
+            if h[self.spk(j)]:
                 break
             n += 1
         return n
@@ -517,7 +552,7 @@ class Wallet:
                     if not h[self.spk(i)]:
                         return i, self.address(i)
         else:
-            n = self.unpaid(reserved)
+            n = self.unpaid()
             if n >= GAP - 1:
                 raise Unpaid(n)
         i = self._new_vault(reserved)
@@ -655,7 +690,7 @@ class Wallet:
         vaults/<i>.json before it is returned; it is not broadcast. expect: the plan_id of the plan that was checked;
         the plan made now must be the same. high_fee_ok: a yes to a high fee (plan's high_fee)."""
         lock = self.lock(i)
-        with self._flock(os.path.join(self.dir, 'vaults', f'{i}.lock')):
+        with self._flock(os.path.join(self.dir, 'vaults', f'{i}.lock')), self._signs(i):
             p = self.plan(i, pays, fee_rate)                # again under the lock: nothing signed it meanwhile
             if expect is not None and plan_id(p) != expect:
                 raise WalletError('the spend is not the one you checked: the chain or the fee changed meanwhile. '

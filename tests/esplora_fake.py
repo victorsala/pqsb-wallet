@@ -21,6 +21,8 @@ class FakeEsplora:
         self.lock = threading.Lock()                            # Core runs one scanblocks at a time
         self.where = {}                                         # txid: the hash of its block
         self.requests = 0
+        self.mangle = None                                      # a function over an address's transactions: answers in
+        self.fees = {'1': 3.5, '6': 2.0, '144': 1.0}            # another shape, as a broken server might give
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -68,7 +70,7 @@ class FakeEsplora:
         if len(parts) == 2 and parts[0] == 'block-height' and parts[1].isdigit():
             return 200, self.node.call('getblockhash', int(parts[1])), 'text/plain'
         if parts == ['fee-estimates']:
-            return 200, json.dumps({'1': 3.5, '6': 2.0, '144': 1.0}), 'application/json'
+            return 200, json.dumps(self.fees), 'application/json'
         if len(parts) == 2 and parts[0] == 'tx':          # as a real one: 404 for a transaction it does not know
             block = self.where.get(parts[1])
             try:
@@ -86,7 +88,8 @@ class FakeEsplora:
         if len(parts) >= 3 and parts[0] == 'address' and parts[2] == 'txs':
             mem, chain = self.address_txs(parts[1])
             if len(parts) == 3:
-                return 200, json.dumps(mem + chain[:self.page]), 'application/json'
+                got = mem + chain[:self.page]
+                return 200, json.dumps(self.mangle(got) if self.mangle else got), 'application/json'
             if len(parts) == 5 and parts[3] == 'chain':
                 ids = [t['txid'] for t in chain]
                 after = ids.index(parts[4]) + 1 if parts[4] in ids else len(ids)

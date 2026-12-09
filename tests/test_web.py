@@ -2,12 +2,14 @@
 (language, unit, network, chain server) and logging out, against the regtest node of tools/regtest.sh: python3 -m tests.test_web
 
 A server on a free port and a temporary folder each run; the live wallets are not touched."""
+import fcntl
 import html
 import http.client
 import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import threading
 import urllib.parse
@@ -273,8 +275,24 @@ def main():
         jd = os.path.join(d, 'vaults', '9.jobs')
         os.makedirs(jd, mode=0o700)
         open(os.path.join(jd, 'x.qsbjob'), 'w').write('secret')
+        busy = os.path.join(d, 'vaults', '8.jobs')     # another process signs vault 8: its files stay
+        os.makedirs(busy, mode=0o700)
+        open(os.path.join(busy, 'x.qsbjob'), 'w').write('secret')
+        held = os.open(os.path.join(d, 'vaults', '8.lock'), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        solver = os.path.join(tmp, 'search_cpu')        # stands for PQSB's solver, a child of this process
+        shutil.copy('/bin/sleep', solver)
+        kid = subprocess.Popen([solver, '60'])
+        try:
+            web.stop_signing(site)
+            assert kid.wait(timeout=5) == -15, kid.returncode     # stopped with SIGTERM
+            assert not os.path.exists(jd) and os.path.exists(os.path.join(busy, 'x.qsbjob'))
+        finally:
+            if kid.poll() is None:
+                kid.kill()
+            os.close(held)
         web.stop_signing(site)
-        assert not os.path.exists(jd)
+        assert not os.path.exists(busy)
         print('stop: ok')
 
         # the chain server, changed in Preferences: an Esplora server that answers is kept in the wallet's config.json

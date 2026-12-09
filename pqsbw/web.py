@@ -698,7 +698,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.app.ask or error is None:
             self.app.ask = three()
         body = (f'<h1>{e(t("Close the wallet"))}</h1>'
-                f'<p>{e(t("It erases from this server the 12 words and the records of the spends. The money does not move: it is on the chain, and all of it comes back if you import the words."))}</p>'
+                f'<p>{e(t("It erases from this server the 12 words and the records of the spends. The money does not move: it is on the chain, and all of it comes back if you import the words."))} '
+                f'{e(t("The chain server chosen in Preferences stays, for the next wallet of this network."))}</p>'
                 f'<p class="note">{e(t("Without the words you can never get it back. To confirm you have them, type three."))}</p>'
                 f'<form method="post" action="/close">{self._csrf()}{self._ask(self.app.ask, error)}'
                 f'<button class="btn wide danger">{e(t("Erase the wallet from this server"))}</button></form>'
