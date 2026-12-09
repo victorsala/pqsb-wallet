@@ -505,4 +505,12 @@ CA = {
         "gastat, després d'obrir la cartera, per una transacció que aquesta còpia no va signar. Si no la vas fer tu des d'una altra còpia de la cartera, algú més té les teves paraules",
     '<b>Changed your mind?</b> You can leave it unsent: the coins stay in this vault. While the wallet is open, this vault makes no other spend, as a second signature would reveal more of its secrets. But this spend is kept only while the wallet is open: leave it without sending it, and it is forgotten.':
         "<b>Has canviat d'idea?</b> Pots no enviar-la: les monedes es queden en aquest vault. Mentre la cartera és oberta, aquest vault no fa cap altra despesa, perquè una segona signatura en revelaria més secrets. Però aquesta despesa només es guarda mentre la cartera és oberta: si la tanques sense enviar-la, s'oblida.",
+    'No wallet open':
+        'Cap cartera oberta',
+    'Every address of a wallet is a PQSB vault, and all of them come from 12 words. This server keeps no wallet: make a new one, or open yours with its words.':
+        "Cada adreça d'una cartera és un vault PQSB, i totes surten de 12 paraules. Aquest servidor no guarda cap cartera: crea'n una de nova, o obre la teva amb les seves paraules.",
+    'Create a new wallet':
+        'Crea una cartera nova',
+    'with your 12 words':
+        'amb les teves 12 paraules',
 }

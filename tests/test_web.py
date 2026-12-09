@@ -123,11 +123,14 @@ def main():
             got = ses(cl).wallet
             return got[1] if got and got[0] == net else None
 
-        # no wallet open: the page to open one, and every other page sends there
+        # no wallet open: two big buttons, a new wallet or one opened with its 12 words; every other page sends there
         code, _, body = c.get('/')
-        assert code == 200 and 'Open a wallet' in body and 'action="/open"' in body and 'href="/new"' in body, body
-        assert 'name="block" value="0"' in body and 'href="/close"' not in body and 'Import words' not in body, body
+        assert code == 200 and 'No wallet open' in body and re.search(r'class="main" href="/new">.*Create a new wallet', body), body
+        assert 'href="/open">' in body and 'Open a wallet' in body and 'action="/open"' not in body, body
+        assert 'href="/close"' not in body and 'Import words' not in body, body
         assert '<html lang="en">' in body and 'href="/preferences"' in body and 'class="back"' not in body, body
+        code, _, body = c.get('/open')
+        assert code == 200 and 'action="/open"' in body and 'name="block" value="0"' in body and 'class="back"' in body, body
         body = c.get('/preferences')[2]
         assert 'name="lang" value="ca"' in body and 'action="/lock"' not in body and 'offers only regtest' in body, body
         assert 'action="/preferences/chain"' in body, body       # the server's, not a wallet's: no words to change it
@@ -136,9 +139,9 @@ def main():
         assert c.post('/rescan', {})[:2] == (303, '/') and c.post('/close', {})[:2] == (303, '/')
         real = app.node                     # a signet node still catching up: the page says so
         app.network, app.node = 'signet', Syncing(real, True)
-        assert 'still syncing: block' in c.get('/')[2]
+        assert 'still syncing: block' in c.get('/')[2] and 'still syncing: block' in c.get('/open')[2]
         app.node = Syncing(real, False)
-        assert 'still syncing' not in c.get('/')[2]
+        assert 'still syncing' not in c.get('/')[2] and 'still syncing' not in c.get('/open')[2]
         app.network, app.node = 'regtest', real
         print('no wallet open: ok')
 
@@ -175,7 +178,7 @@ def main():
         assert 'action="/close"' in body and 'Close the wallet' in body and 'href="/close"' not in body, body
         assert 'action="/logout"' not in body and 'action="/lock"' not in body, body       # one button, nothing else
         assert 'Changing the network closes the wallet.' in body, body
-        assert c.get('/new')[:2] == (303, '/') and c.get('/import')[0] == 404
+        assert c.get('/new')[:2] == (303, '/') == c.get('/open')[:2] and c.get('/import')[0] == 404
         print('new wallet: ok')
 
         # coming in with the address of web-url.txt (obre-cartera.sh) forgets everything: every session ends, with the
@@ -206,7 +209,7 @@ def main():
         assert (code, where) == (303, '/?done=closed') and W(cl=other) is None and other.sid in site.sessions, (code, where)
         assert ses(other).wallet is ses(other).pending is ses(other).ask is None and not ses(other).misses, vars(ses(other))
         body = other.get('/?done=closed')[2]
-        assert 'Wallet closed: this browser forgot everything.' in body and 'action="/open"' in body, body
+        assert 'Wallet closed: this browser forgot everything.' in body and 'href="/open"' in body, body
         assert 'href="/new"' in body, body
         gc.collect()
         assert gone() is None, list(app.wallets)
@@ -322,7 +325,7 @@ def main():
         code, where, _ = c.post('/close', {})
         gc.collect()
         assert (code, where) == (303, '/?done=closed') and W() is None and not app.wallets, list(app.wallets)
-        code, _, body = c.get('/')
+        code, _, body = c.get('/open')
         assert code == 200 and 'name="block" value="0"' in body, body
         for words, why in (('abandon ' * 12, 'checksum'), ('one two three', 'write the 12 words'),
                            (' '.join(phrase.split()[:11] + ['qwerty']), 'Word 12 is not in the BIP39')):
@@ -426,7 +429,7 @@ def main():
         code, where, _ = c.post(f'/send/{i}/sign', dict(form, high_fee='yes', **typed(phrase, which, wrong=True)))
         assert (code, where) == (303, '/?done=dropped') and W() is None, (code, where)
         body = c.get('/?done=dropped')[2]
-        assert f'Words typed wrong {web.MISSES} times in a row' in body and 'action="/open"' in body, body
+        assert f'Words typed wrong {web.MISSES} times in a row' in body and 'href="/open"' in body, body
         assert c.post('/open', {'words': phrase})[:2] == (303, '/') and not ses().misses and W().record(i) is None
         body = c.post(f'/send/{i}', {'n': '1', 'unit': 'sats', 'to0': to, 'amt0': '1000', 'rate': '2', 'action': 'check'})[2]
         sign = re.search(rf'action="/send/{i}/sign">(.*?)</form>', body).group(1)
@@ -628,7 +631,7 @@ def main():
         c.extra = '; pqsbw_net=mainnet'
         body = c.get('/')[2]
         assert 'class="net real"' in body and 'This wallet has not been audited' in body and 'Open a wallet' in body, body
-        assert 'type="checkbox" name="risk" value="yes" required' in body, body
+        assert 'type="checkbox" name="risk" value="yes" required' in c.get('/open')[2]
         code, _, body = c.post('/open', {'words': phrase, 'block': '0'})
         assert code == 200 and 'Tick the box first' in body and W('mainnet') is None, body
         assert 'This is real bitcoin' in c.get('/new')[2]

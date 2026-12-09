@@ -1,5 +1,11 @@
 # Changes
 
+## 0.10.1
+
+- With no wallet open, the page starts with two big buttons, as before 0.10.0: "Create a new wallet" and "Open a
+  wallet" (with its 12 words, on a page of its own, `/open`).
+- The warning about a wallet folder of 0.9.2 or before names `seed.json` only when there is one.
+
 ## 0.10.0
 
 - No wallet on the server. Nothing of a wallet is kept on any disk: not the words, not a check of them, not its

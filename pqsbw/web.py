@@ -490,13 +490,15 @@ class Handler(BaseHTTPRequestHandler):
                 p = u.path.rstrip('/') or '/'
                 if p == '/preferences':
                     return self.page_prefs(q.get('done'))
-                if self.w is None:              # no wallet open in this browser: open one with its words, or make one
+                if self.w is None:              # no wallet open in this browser: make one, or open one with its words
                     if p == '/':
-                        return self.page_open(q.get('done'))
+                        return self.page_start(q.get('done'))
+                    if p == '/open':
+                        return self.page_open()
                     if p == '/new':
                         return self.page_new(q.get('step') == '2')
                     return self._redirect('/')
-                if p == '/new':
+                if p in ('/new', '/open'):
                     return self._redirect('/')
                 if p == '/':
                     return self.page_home(q.get('done'))
@@ -836,15 +838,29 @@ class Handler(BaseHTTPRequestHandler):
         self.site.keep(self.sess, a.network, a.open(phrase, birth))       # the new words go: the wallet holds them
         self._redirect('/?done=new')
 
-    def page_open(self, done=None, error=None, words='', birth=None):
-        a = self.app
-        first, tip = a.first_block(), a.node.tip()
+    def _syncing(self):
+        sync = self.app.syncing()
+        return (f'<p class="note">{e(t("The node is still syncing: block {h} of {all}. Wait for it before you open a wallet.", h=count(sync[0]), all=count(sync[1])))}</p>'
+                if sync else '')
+
+    def page_start(self, done=None):
+        """No wallet open: two big buttons, make a new one or open one with its 12 words."""
         note = {'closed': f'<p class="note ok">{e(t("Wallet closed: this browser forgot everything."))}</p>',
                 'dropped': f'<p class="note">{e(t("Words typed wrong {n} times in a row: this browser dropped the wallet. To open it again, type its 12 words.", n=MISSES))}</p>'
-                }.get(done, '')
-        sync = a.syncing()
-        if sync:
-            note += (f'<p class="note">{e(t("The node is still syncing: block {h} of {all}. Wait for it before you open a wallet.", h=count(sync[0]), all=count(sync[1])))}</p>')
+                }.get(done, '') + self._syncing()
+        body = (f'<h1>{e(t("No wallet open"))}</h1>{note}<p class="mut">'
+                f'{e(t("Every address of a wallet is a PQSB vault, and all of them come from 12 words. This server keeps no wallet: make a new one, or open yours with its words."))}</p>'
+                f'<div class="big">'
+                f'<a class="main" href="/new"><span class="ico">+</span><span class="lbl">{e(t("Create a new wallet"))}</span>'
+                f'<span class="sub">{e(t("12 new words to write down"))}</span></a>'
+                f'<a href="/open"><span class="ico">↺</span><span class="lbl">{e(t("Open a wallet"))}</span>'
+                f'<span class="sub">{e(t("with your 12 words"))}</span></a></div>')
+        self._page(t('PQSB wallet'), body, back=False)
+
+    def page_open(self, error=None, words='', birth=None):
+        a = self.app
+        first, tip = a.first_block(), a.node.tip()
+        note = self._syncing()
         hint = (t('This node is pruned: it only keeps the blocks from {first} on. A wallet with money received earlier '
                   'would need an unpruned node.', first=count(first)) if first else t('From block 0 it reads everything.'))
         err = f'<p class="note">{e(error)}</p>' if error else ''
@@ -856,11 +872,8 @@ class Handler(BaseHTTPRequestHandler):
                 f'<label class="f">{e(t("First block to read"))}</label>'
                 f'<input type="number" name="block" value="{e(first if birth is None else birth)}" min="{first}" max="{tip}" step="1">'
                 f'<p class="hint">{e(hint)} {e(t("If you know the block of when you made it, put it in: reading will be faster."))}</p></div>'
-                f'{self._risk()}<button class="btn wide">{e(t("Open"))}</button></form>'
-                f'<div class="big">'
-                f'<a href="/new"><span class="ico">+</span><span class="lbl">{e(t("New wallet"))}</span>'
-                f'<span class="sub">{e(t("12 new words to write down"))}</span></a></div>')
-        self._page(t('Open a wallet'), body, back=False)
+                f'{self._risk()}<button class="btn wide">{e(t("Open"))}</button></form>')
+        self._page(t('Open a wallet'), body)
 
     def post_open(self, f):
         a, words, birth = self.app, f.get('words', ''), f.get('block', '').strip()
