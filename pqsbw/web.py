@@ -1,8 +1,8 @@
 """The wallet's web page: python3 -m pqsbw serve. It listens where pqsbw/config.py says (127.0.0.1 by default).
 
 The address of the page (http://pqsbw.localhost:PORT, a name of its own, so that its cookie does not go to the services
-opened as 127.0.0.1 or localhost) carries a token, written to web-url.txt (600) in the data folder. It works once: it opens a session, kept in memory,
-that ends after SESSION_IDLE unused or when the page restarts; the file then holds the next token. A
+opened as 127.0.0.1 or localhost) opens with no key: its only door is the first page, which asks for 12 words or makes
+new ones. A browser gets a cookie when it opens a wallet, and the cookie is worth nothing once that wallet closes. A
 Host the config does not list is refused. No JavaScript: the Content-Security-Policy allows none. The lock secrets are never on a
 page. The 12 words are on one only when a new wallet is made.
 
@@ -203,17 +203,16 @@ class App:
             w.node, w.last = node, None
 
 
-SESSION_IDLE = 12 * 3600                # seconds a session lasts unused
 WORDS_IDLE = 30 * 60                    # seconds a wallet a session opened keeps its words unused
 WORDS_MOST = 8 * 3600                   # seconds it keeps them at most, used or not, from when they were typed
 MISSES = 5                              # three words typed wrong this many times in a row: the session drops the wallet
 class Session:
-    """A browser that came in with the token: when it was last used, and the one wallet it has open, or the words of
-    a new one being written down. All of it in this memory only. Python cannot overwrite what it frees: a wallet
+    """A browser with something to remember: the one wallet it has open, or the words of a new one being written
+    down. It begins when there is either (Site.attach gives it its cookie) and ends when there is neither. All of it
+    in this memory only. Python cannot overwrite what it frees: a wallet
     dropped is no longer used, but its words stay in the memory of the process, readable by root, until the server
     restarts."""
-    def __init__(self, now):
-        self.last = now
+    def __init__(self):
         self.forget()
 
     def forget(self):
@@ -226,36 +225,17 @@ class Session:
 def _clock():
     """Seconds that count the time the machine sleeps too (a laptop's 12 hours unused are 12 hours)."""
     return time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, 'CLOCK_BOOTTIME') else time.monotonic()
-KEY_URL = re.compile(r'http://([^/\s]+)/\?t=([A-Za-z0-9_-]{24,})')
-
-
-def read_url(url_file):
-    """(host, token) of the address in url_file, or None."""
-    try:
-        with open(url_file, encoding='utf-8') as f:
-            m = KEY_URL.fullmatch(f.read().strip())
-    except (FileNotFoundError, UnicodeDecodeError):
-        return None
-    return m.groups() if m else None
-
-
-def write_url(url_file, host):
-    """A new address with a new token, written to url_file (600): the token before stops working. Returns it."""
-    url = f'http://{host}/?t={secrets.token_urlsafe(24)}'
-    write_private(url_file, url + '\n')
-    return url
 
 
 class Site:
-    """What the networks' pages share: the port, the hosts a browser may write, the token's file, the sessions and the
-    language a visitor has until they pick one. apps: one App a network, the first being where the page opens."""
-    def __init__(self, apps, port, hosts=None, lang='en', url_file=None):
+    """What the networks' pages share: the port, the hosts a browser may write, the sessions and the language a
+    visitor has until they pick one. apps: one App a network, the first being where the page opens."""
+    def __init__(self, apps, port, hosts=None, lang='en'):
         self.apps = {a.network: a for a in apps}
         self.default = apps[0].network
         self.port = port
         self._hosts = list(hosts) if hosts else None
         self.lang = lang if lang in LANGS else 'en'
-        self.url_file = url_file
         self.csrf = secrets.token_hex(32)           # the form token, for this run of the page
         self.sessions = {}                          # session id: Session
         self._door = threading.Lock()
@@ -272,35 +252,27 @@ class Site:
         """The session cookie's name, one a port, so that two pages on one host do not overwrite each other's."""
         return f'pqsbw_{self.port}'
 
-    def new_url(self):
-        return write_url(self.url_file, self.hosts[0])
-
-    def enter(self, token):
-        """The token of url_file opens a session, once, and forgets everything before: every other session ends, with
-        the wallet it had open, so that one browser is in at a time. Its id, the next token written in the file. None
-        if it is not that token (used already, old, or made up): then nothing changes."""
+    def attach(self, ses):
+        """The id of a session that begins: ses has a wallet open, or new words being written down, and no id yet.
+        None if it holds nothing, or has its id already."""
         with self._door:
-            now = read_url(self.url_file) if self.url_file else None
-            if not now or not same(token, now[1]):
+            if not (ses.wallet or ses.pending) or any(x is ses for x in self.sessions.values()):
                 return None
-            self.new_url()
-            self.sessions.clear()
             sid = secrets.token_urlsafe(32)
-            self.sessions[sid] = Session(_clock())
+            self.sessions[sid] = ses
             return sid
 
     def _expire(self):
-        """Sessions unused for SESSION_IDLE end; a wallet unused for WORDS_IDLE, or open for WORDS_MOST, is forgotten
-        with its words; so is a new phrase not written down in NEW_WORDS_FOR."""
+        """A wallet unused for WORDS_IDLE, or open for WORDS_MOST, is forgotten with its words; so is a new phrase not
+        written down in NEW_WORDS_FOR. A session that holds nothing ends: its cookie opens nothing."""
         now, wall = _clock(), time.time()
         for s, ses in list(self.sessions.items()):
-            if now - ses.last > SESSION_IDLE:
-                del self.sessions[s]
-            elif ses.wallet and (now - ses.wallet[2] > WORDS_IDLE or now - ses.wallet[3] > WORDS_MOST):
+            if ses.wallet and (now - ses.wallet[2] > WORDS_IDLE or now - ses.wallet[3] > WORDS_MOST):
                 ses.forget()
             elif ses.pending and wall - ses.pending[3] > NEW_WORDS_FOR:
                 ses.pending = None
-        return now
+            if not (ses.wallet or ses.pending):
+                del self.sessions[s]
 
     def sweep(self):
         """What _expire does, with no request: the words leave on time even if nobody comes back (Server)."""
@@ -308,12 +280,11 @@ class Site:
             self._expire()
 
     def session(self, sid):
-        """The Session of sid if it is still open, else None; using it keeps it open SESSION_IDLE more."""
+        """The Session of sid if it still holds something, else None."""
         with self._door:
-            now = self._expire()
+            self._expire()
             for s, ses in self.sessions.items():
                 if same(s, sid):
-                    ses.last = now
                     return ses
         return None
 
@@ -334,7 +305,7 @@ class Site:
 
     def forget(self, ses):
         """ses forgets everything (Close): its wallet and its words, new words being written down, the three words
-        asked. The session goes on: coming back takes the 12 words, not a new address."""
+        asked. Holding nothing, it ends: the browser is back at the first page."""
         with self._door:
             ses.forget()
 
@@ -361,10 +332,10 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 60                        # seconds a connection may stay silent (a signing runs outside this)
     site: Site = None
     app: App = None                     # the network of the request being answered (_pick)
-    sess: Session = None                # the session of the request (_authed)
+    sess: Session = None                # the session of the request (_session): one that holds nothing has no cookie yet
     w: Wallet = None                    # the wallet this session opened on that network, while it has its words
 
-    def log_message(self, fmt, *args):            # no URLs (the token) in the log
+    def log_message(self, fmt, *args):            # no URLs in the log
         pass
 
     # ------------------------------------------------------------ plumbing
@@ -378,9 +349,15 @@ class Handler(BaseHTTPRequestHandler):
         c, name = self._cookies(), self.site.cookie()
         return c[name].value if name in c else ''
 
-    def _authed(self):
-        self.sess = self.site.session(self._sid())
-        return self.sess is not None
+    def _session(self):
+        """The session of this browser's cookie, or a new one, which gets its cookie only if the request leaves
+        something in it (_born)."""
+        self.sess = self.site.session(self._sid()) or Session()
+
+    def _born(self):
+        """The cookie of a session that began in this request, for its answer."""
+        sid = self.sess and self.site.attach(self.sess)
+        return [('Set-Cookie', f'{self.site.cookie()}={sid}; HttpOnly; SameSite=Strict; Path=/')] if sid else []
 
     def _scan(self, force=False):
         last = self.w.last
@@ -414,7 +391,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
         self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
-        for k, v in extra:
+        for k, v in (*extra, *self._born()):
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
@@ -423,7 +400,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(303)
         self.send_header('Location', where)
         self.send_header('Content-Length', '0')
-        for k, v in extra:
+        for k, v in (*extra, *self._born()):
             self.send_header(k, v)
         self.end_headers()
 
@@ -468,6 +445,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------ requests
     def do_GET(self):
+        self.sess = None
         if not self._host_ok():
             return self._send(421, 'wrong host', 'text/plain')
         u = urllib.parse.urlsplit(self.path)
@@ -475,15 +453,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == '/style.css':
             return self._send(200, CSS, 'text/css; charset=utf-8')
         self._pick()
-        if 't' in q:                        # the address with the token: a session, and the token is spent
-            sid = self.site.enter(q['t'])   # every session before ends, this browser's own too
-            if sid:
-                return self._redirect('/', [('Set-Cookie', f'{self.site.cookie()}={sid}; HttpOnly; SameSite=Strict; Path=/')])
-            if not self._authed():
-                return self.page_locked('used')
-            return self._redirect('/')
-        if not self._authed():
-            return self.page_locked()
+        self._session()
         self._open()
         try:
             with self.app.lock:
@@ -528,14 +498,14 @@ class Handler(BaseHTTPRequestHandler):
             self._error(t('internal error: see the service log'), 500)
 
     def do_POST(self):
+        self.sess = None
         if not self._host_ok():
             return self._send(421, 'wrong host', 'text/plain')
-        if not self._authed():
-            return self._send(403, 'forbidden', 'text/plain')
         origin = self.headers.get('Origin')
         if origin and origin not in ['http://' + h for h in self.site.hosts]:
             return self._send(403, 'wrong origin', 'text/plain')
         self._pick()
+        self._session()
         self._open()
         try:
             f = self._form()
@@ -617,14 +587,7 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             self._error(t('internal error: see the service log'), 500)
 
-    # ------------------------------------------------------------ preferences, and the page with no token
-    def page_locked(self, why=None):
-        """why: 'used' (a token used already, or old), None (no session, or it ended)."""
-        msg = {'used': t('That address was used already: each one opens the page once.')}.get(why) or t('This page needs its address with the token.')
-        self._html(403, t('PQSB wallet'),
-                   f'<header><span class="brand">{e(t("PQSB wallet"))}</span></header><h1>{e(msg)}</h1>'
-                   f'<p class="mut">{e(t("To come in, open the address in web-url.txt, in the data folder of the server. Each one works once, and the file then holds a new one. Coming in forgets everything before: one browser is in at a time. A session ends after 12 hours unused, or when the server restarts."))}</p>')
-
+    # ------------------------------------------------------------ preferences
     def page_prefs(self, done=None, error=None, typed=None):
         def pick(name, current, items):     # items: (value, name shown, what it is)
             return ''.join(f'<label class="pick"><input type="radio" name="{name}" value="{e(v)}"'
@@ -1348,11 +1311,10 @@ class Server(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
-def start(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', allow_remote=False, jobs=None):
-    """All serve does before it answers: the folders, the socket, and a new token in url_file, at every start (the
-    sessions are in memory, and end with the run). Returns (site, server).
+def start(wallets, port, listen='127.0.0.1', hosts=None, lang='en', allow_remote=False, jobs=None):
+    """All serve does before it answers: the folders and the socket. Returns (site, server).
     wallets: [(network, folder, chain source, the config's source)], the first being the network the page opens on. hosts: the host:port the
-    browser writes in its address bar (all others are refused); the first goes in the URL, written to url_file.
+    browser writes in its address bar (all others are refused).
     listen: an address other than this machine's own only with allow_remote: the page is plain HTTP, and its cookie
     and the 12 words typed in it would cross the network in clear. jobs: a folder in memory for the solver's job files
     (JobFolder)."""
@@ -1365,17 +1327,10 @@ def start(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', al
                          f'an SSH tunnel, or a proxy with TLS.')
     for _, d, *_ in wallets:
         os.makedirs(d, mode=0o700, exist_ok=True)
-    os.makedirs(os.path.dirname(os.path.abspath(url_file)), mode=0o700, exist_ok=True)
-    old = [os.path.join(d, 'web-url.txt') for _, d, *_ in wallets]      # up to 0.4 each network had its own page
-    site = Site([App(d, n, node, default, jobs) for n, d, node, default in wallets], port, hosts=hosts, lang=lang,
-                url_file=url_file)
+    site = Site([App(d, n, node, default, jobs) for n, d, node, default in wallets], port, hosts=hosts, lang=lang)
     httpd = Server((listen, port), type('Handler', (Handler,), {'site': site}))
     httpd.site = site
     site.port = httpd.server_address[1]
-    site.new_url()                          # a new token at every start: sessions are in memory, and end with it
-    for path in old:
-        if os.path.abspath(path) != os.path.abspath(url_file) and os.path.exists(path):
-            os.remove(path)
     for a in site.apps.values():
         if a.old:
             print(f'{a.dir} holds the files of a wallet of 0.9.2 or before ({", ".join(a.old)}). This version keeps no '
@@ -1385,12 +1340,11 @@ def start(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', al
     return site, httpd
 
 
-def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', allow_remote=False, jobs=None):
+def serve(wallets, port, listen='127.0.0.1', hosts=None, lang='en', allow_remote=False, jobs=None):
     """The page, until it is stopped (start says what each argument is)."""
-    site, httpd = start(wallets, port, url_file, listen, hosts, lang, allow_remote, jobs)
+    site, httpd = start(wallets, port, listen, hosts, lang, allow_remote, jobs)
     nets = ', '.join(a.network for a in site.apps.values())
-    print(f'listening on {listen}:{port} for {nets}; the address with its token is in {url_file} (each one works once)',
-          flush=True)
+    print(f'listening on {listen}:{port} for {nets}: open http://{site.hosts[0]}/', flush=True)
 
     def stop(*_):
         stop_signing(site)

@@ -29,7 +29,7 @@ A wallet on signet.
 ## What it does
 
 - **Familiar 12-word backup.** One standard BIP39 phrase deterministically generates thousands of post-quantum vaults through a frozen, test-vectored derivation (`pqsb-wallet/v1`, see [docs/DERIVATION.md](docs/DERIVATION.md)). The derivation is this project's own: other wallets will not find these vaults.
-- **No wallet on the server.** Nothing of a wallet is stored anywhere. You type the 12 words to open it, any 12 words, and three of them to sign a spend. One wallet at a time: it lives in memory while your browser uses it, and is forgotten when you close it (or pick another network), after 30 minutes unused or 8 hours in all, and after five wrong tries of the three words. Nobody can lock you out: there is no place to take.
+- **No wallet on the server.** Nothing of a wallet is stored anywhere. You type the 12 words to open it, any 12 words, and three of them to sign a spend. One wallet a browser: it lives in memory while your browser uses it, and is forgotten when you close it (or pick another network), after 30 minutes unused or 8 hours in all, and after five wrong tries of the three words. Nobody can lock you out: there is no place to take.
 - **Rebuilt from the words, nothing to download.** Balances, history and past spends are read from the chain each time it opens, through an Esplora server (by default mempool.space on signet, Blockstream on mainnet) or your own Bitcoin Core node. Your 12 words are all you need.
 - **One spend per vault, enforced.** A PQSB vault can be signed only once: a second signature would reveal more of its secrets. A spend pays your recipients and sends the change to a fresh vault. While the wallet is open it keeps every spend before showing it, and refuses to sign any vault twice; a vault spent on the chain is never signed again. A spend signed and never sent is forgotten with the wallet: if it never reaches the chain, the vault is signed again.
 - **Verified before broadcast.** Every transaction is checked against PQSB's script model, Bitcoin Core's consensus library and the P2WSH relay rules before the wallet even keeps it. Before signing, every chain server it uses must agree that the coin is there, confirmed and unspent.
@@ -47,14 +47,10 @@ At level 80, PQSB's analysis puts forging a spend at about 2^80 classical work, 
 ```bash
 git clone https://github.com/victorsala/pqsb-wallet.git && cd pqsb-wallet
 docker compose -f docker/compose.yaml up -d --build
-docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint url
 ```
 
-The last command prints the page's address, `http://pqsbw.localhost:8771/?t=…`: open it in a browser on the same
-machine. Its token works once: it opens a session in that browser and forgets everything before (any other browser that
-was in is out, with the wallet it had open: one is in at a time), and the file then holds a new address, so run the
-command again to come in again. A session ends after 12 hours unused or when the page restarts; closing the wallet
-keeps it, and coming back takes only the 12 words. The page listens on `127.0.0.1:8771` only, under a name of its own so that its cookie does not go to
+Then open `http://pqsbw.localhost:8771` in a browser on the same machine. There is no key to come in: the first page
+is the only door, and it asks for 12 words or makes new ones. The page listens on `127.0.0.1:8771` only, under a name of its own so that its cookie does not go to
 the other services you open as 127.0.0.1 or localhost. Firefox and Chrome know `pqsbw.localhost`; Safari only from macOS 26 (on an older
 macOS, add the line `127.0.0.1 pqsbw.localhost` to `/etc/hosts`).
 
@@ -113,8 +109,7 @@ QR codes.
 
 ```bash
 export PQSB_APP=/path/to/PQSB/pqai-btc-everything/implementation-app
-python3 -m pqsbw --network signet serve    # reads mempool.space; prints where the address with its token is written
-python3 -m pqsbw url                       # a new address (each one works once; the one before stops working)
+python3 -m pqsbw --network signet serve    # reads mempool.space; then open http://pqsbw.localhost:8771
 ```
 
 `tools/signet.sh start` runs a pruned signet node of your own in `~/signet`, and `tools/regtest.sh start` a regtest
@@ -144,7 +139,7 @@ names), else a default. The full list is at the top of [pqsbw/config.py](pqsbw/c
 
 The environment applies to every network the page offers; settings for one network go in its table of the file.
 The chain server Preferences picks for a network is kept in its folder (`config.json`) and wins over all of these.
-It is the server's, for every wallet of that network: whoever has a session on the page can change it.
+It is the server's, for every wallet of that network: whoever can open the page can change it.
 
 The page has no TLS: keep it on localhost or behind a tunnel, never open on a network.
 
@@ -185,7 +180,7 @@ history: `read -rs W; printf '%s\n' "$W" | python3 -m pqsbw receive; unset W`.
 ## What it keeps on disk
 
 No wallet: not the words, not a check of them, not its addresses or its spends. In `$PQSBW_DATA/` (mode 700, every
-file 600), `web-url.txt`: the page's next address with its token (each one works once). In `$PQSBW_DATA/<network>/`,
+file 600), nothing. In `$PQSBW_DATA/<network>/`,
 `config.json` if Preferences picked a chain server for that network. While a vault signs, the solver's job files,
 which hold its secrets, are in `jobs/sign-*/` there, or in `PQSBW_JOBS` if set, and go after.
 

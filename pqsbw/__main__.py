@@ -157,23 +157,12 @@ def cmd_serve(a):
     from . import web
     c = Config(a.network)
     if a.datadir:
-        wallets, url_file = [(a.network, a.datadir, _node(a.datadir, a.network))], os.path.join(a.datadir, 'web-url.txt')
+        wallets = [(a.network, a.datadir, _node(a.datadir, a.network))]
     else:
         wallets = [(n, Config(n).datadir, _node(Config(n).datadir, n)) for n in c.networks]
-        url_file = os.path.join(c.data, 'web-url.txt')
     wallets = [(n, d, node, lambda n=n: default_source(n)) for n, d, node in wallets]
-    web.serve(wallets, a.port or c.port, url_file, listen=c.listen, hosts=c.hosts, lang=c.lang,
+    web.serve(wallets, a.port or c.port, listen=c.listen, hosts=c.hosts, lang=c.lang,
               allow_remote=c.allow_remote, jobs=c.jobs)
-
-
-def cmd_url(a):
-    """A new address with a new token for the page (the one in web-url.txt stops working), printed."""
-    from . import web
-    c = Config(a.network)
-    url_file = os.path.join(a.datadir if a.datadir else c.data, 'web-url.txt')
-    now = web.read_url(url_file)            # the host the running page wrote; else the config's
-    print(web.write_url(url_file, now[0] if now else c.hosts[0]))
-    print(f'(it works once; {url_file} holds it, and then the next one)', file=sys.stderr)
 
 
 def cmd_dev(a):
@@ -217,7 +206,6 @@ def main():
     s = sub.add_parser('lock-json', help="a vault as PQSB's lock.json, written 600")
     s.add_argument('vault', type=int); s.add_argument('out'); s.set_defaults(f=cmd_lock_json)
     s = sub.add_parser('serve', help='the web page'); s.add_argument('--port', type=int); s.set_defaults(f=cmd_serve)
-    s = sub.add_parser('url', help='a new address with its token for the page (works once)'); s.set_defaults(f=cmd_url)
     s = sub.add_parser('dev', help='regtest: fund ADDR SATS, mine [N], address')
     s.add_argument('what', choices=('fund', 'mine', 'address')); s.add_argument('args', nargs='*'); s.set_defaults(f=cmd_dev)
     a = p.parse_args()

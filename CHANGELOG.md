@@ -1,5 +1,16 @@
 # Changes
 
+## 0.11.0
+
+- No key to come in. The first page, which asks for 12 words or makes new ones, is the only door: the address with a
+  token, `web-url.txt`, the `url` command and the page that asked for them are gone. Open `http://pqsbw.localhost:8771`.
+- A browser gets its cookie when it opens a wallet (or is shown new words), and the cookie is worth nothing once the
+  wallet closes. There is no session beyond the wallet, and none that ends after 12 hours.
+- Coming in no longer ends anybody else's wallet: each browser has its own.
+- Whoever can open the page can change the chain server in Preferences, as before whoever had a session could: keep
+  the page on this machine only, as it is by default.
+- A `web-url.txt` left in the data folder by an earlier version is not read: it can go.
+
 ## 0.10.2
 
 - The start page welcomes you to the PQSB wallet, in one line, above its two buttons.

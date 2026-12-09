@@ -1,7 +1,7 @@
 """The web page with no wallet open, a new one, opening one with its words in one browser and not another, two
 browsers sharing it, leaving it, the three words asked back and how many wrong ones it takes, opening it again from
-the chain, the history, the preferences (language, unit, network, chain server), logging out, the form token and the
-origin, and the folder of a wallet of 0.9.2 left untouched, against the regtest node of tools/regtest.sh:
+the chain, the history, the preferences (language, unit, network, chain server), a page with no key to come in, the
+form token and the origin, and the folder of a wallet of 0.9.2 left untouched, against the regtest node of tools/regtest.sh:
 python3 -m tests.test_web
 
 A server on a free port and a temporary folder each run; the live wallets are not touched."""
@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import weakref
 from http.server import ThreadingHTTPServer
@@ -30,34 +31,19 @@ from tests.test_regtest import faucet, fund, mine, node
 
 
 class Client:
-    """A browser: it opens the page with the address of web-url.txt, and keeps the session cookie that gives."""
+    """A browser: it keeps the session cookie the page gives it, when it gives one (a wallet open, or new words)."""
     def __init__(self, site):
         self.site = site
         self.extra = ''                     # more cookies: the preferences
         self.set = []                       # the cookies of the last answer
         self.host = site.hosts[0]
-        self.sid = ''
-        self.enter()
+        self.sid = ''                       # no session yet
+        self.born = ''                      # the last session cookie given, whole
 
-    def enter(self):
-        host, token = web.read_url(self.site.url_file)
-        assert host == self.site.hosts[0], host
-        code, where, _ = self.go('GET', f'/?t={token}', token=False)
-        got = [x for x in self.set if x.startswith(f'{self.site.cookie()}=')]
-        assert (code, where) == (303, '/') and len(got) == 1 and 'HttpOnly; SameSite=Strict' in got[0], (code, where, self.set)
-        self.sid = got[0].split(';')[0].split('=', 1)[1]
-        return token
-
-    def took(self):
-        """The session cookie of the last answer, as this browser's."""
-        got = [x for x in self.set if x.startswith(f'{self.site.cookie()}=')]
-        assert len(got) == 1, self.set
-        self.sid = got[0].split(';')[0].split('=', 1)[1]
-
-    def go(self, method, path, form=None, token=True, origin=None):
+    def go(self, method, path, form=None, cookie=True, origin=None):
         port = self.site.port
         c = http.client.HTTPConnection('127.0.0.1', port, timeout=900)
-        h = {'Host': self.host, 'Cookie': (f'{self.site.cookie()}={self.sid}' if token else 'x=1') + self.extra}
+        h = {'Host': self.host, 'Cookie': (f'{self.site.cookie()}={self.sid}' if cookie else 'x=1') + self.extra}
         body = None
         if form is not None:                # the network of the page the form is on, as _csrf writes it
             net = re.search(r'pqsbw_net=(\w+)', self.extra)
@@ -70,6 +56,10 @@ class Client:
         c.request(method, path, body, h)
         r = c.getresponse()
         self.set = r.msg.get_all('Set-Cookie') or []
+        got = [x for x in self.set if x.startswith(f'{self.site.cookie()}=')]
+        assert len(got) <= 1, self.set
+        if got and cookie:
+            self.born, self.sid = got[0], got[0].split(';')[0].split('=', 1)[1]
         self.headers = r.msg
         out = r.status, r.getheader('Location'), r.read().decode()
         c.close()
@@ -94,6 +84,17 @@ class Syncing:
         return getattr(self.node, name)
 
 
+def freed(gone):
+    """Whether gone() comes true within a few seconds of collecting: the thread of the request that closed a wallet
+    holds it until it ends, a moment after its answer."""
+    for _ in range(50):
+        gc.collect()
+        if gone():
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def typed(phrase, which, wrong=False):
     words = phrase.split()
     return {f'p{k}': ('zoo' if wrong and words[k] != 'zoo' else 'abandon') if wrong else words[k].upper() for k in which}
@@ -106,17 +107,16 @@ def main():
     try:
         os.makedirs(d, mode=0o700)
         app = web.App(d, 'regtest', node, default=lambda: node)
-        site = web.Site([app], 0, url_file=os.path.join(tmp, 'web-url.txt'))
+        site = web.Site([app], 0)
         web.Handler.site = site
         httpd = ThreadingHTTPServer(('127.0.0.1', 0), web.Handler)
         site.port = httpd.server_address[1]
-        site.new_url()
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        assert site.hosts == [f'pqsbw.localhost:{site.port}'] and web.read_url(site.url_file)[0] == site.hosts[0]
+        assert site.hosts == [f'pqsbw.localhost:{site.port}']
         c = Client(site)
 
         def ses(cl=None):
-            return site.sessions[(cl or c).sid]
+            return site.sessions.get((cl or c).sid) or web.Session()      # with nothing to remember, none
 
         def W(net='regtest', cl=None):
             """The wallet this browser has open, if it is of net, or None."""
@@ -137,6 +137,7 @@ def main():
         for path in ('/vaults', '/close', '/import', '/receive'):
             assert c.get(path)[:2] == (303, '/'), path
         assert c.post('/rescan', {})[:2] == (303, '/') and c.post('/close', {})[:2] == (303, '/')
+        assert c.sid == '' and not site.sessions            # the page opens with no key, and gives no cookie yet
         real = app.node                     # a signet node still catching up: the page says so
         app.network, app.node = 'signet', Syncing(real, True)
         assert 'still syncing: block' in c.get('/')[2] and 'still syncing: block' in c.get('/open')[2]
@@ -150,12 +151,13 @@ def main():
         _, phrase, which, _, birth = ses().pending
         assert code == 200 and all(f'</span>{w}</li>' in body for w in phrase.split()), body
         assert birth == node.tip() and f'Write down too the block it starts at, {birth:,}' in body, body
-        nc = Client(site)                       # entering again forgets them: the session before ends
-        assert list(site.sessions) == [nc.sid] and c.get('/new')[0] == 403
+        assert c.sid in site.sessions and 'HttpOnly; SameSite=Strict' in c.born, c.born     # its session began here
+        nc = Client(site)                       # another browser: words of its own, and the first keeps its own
         code, _, body = nc.get('/new')
         assert code == 200 and ses(nc).pending[1] != phrase and phrase not in html.unescape(body), body
-        c.enter()
-        assert list(site.sessions) == [c.sid] and ses().pending is None
+        assert sorted(site.sessions) == sorted([c.sid, nc.sid]) and ses().pending[1] == phrase
+        assert nc.post('/new/other', {})[:2] == (303, '/new') and ses(nc).pending is None
+        assert nc.get('/')[0] == 200 and list(site.sessions) == [c.sid]         # holding nothing, its session ended
         code, _, body = c.get('/new')
         _, phrase, which, _, birth = ses().pending
         assert code == 200 and birth == node.tip() and all(f'</span>{w}</li>' in body for w in phrase.split()), body
@@ -167,7 +169,7 @@ def main():
         assert (code, where) == (303, '/?done=new'), (code, where)
         assert W() and W().check_words(dict(enumerate(phrase.split()))) and W().birth == birth
         assert ses().pending is None                                    # the wallet has them now
-        assert os.listdir(d) == [] and sorted(os.listdir(tmp)) == ['regtest', 'web-url.txt']    # nothing on the disk
+        assert os.listdir(d) == [] and sorted(os.listdir(tmp)) == ['regtest']    # nothing on the disk
         ses().pending = ('regtest', bip39.new_phrase(), [0, 1, 2], 0, 0)          # one started long ago: it goes
         site.sweep()
         assert ses().pending is None and W()
@@ -181,13 +183,12 @@ def main():
         assert c.get('/new')[:2] == (303, '/') == c.get('/open')[:2] and c.get('/import')[0] == 404
         print('new wallet: ok')
 
-        # coming in with the address of web-url.txt (obre-cartera.sh) forgets everything: every session ends, with the
-        # wallet it had open, so one browser is in at a time. Then any 12 words open their wallet, Close forgets it,
-        # and unused it goes
+        # another browser comes in with no key, and ends nobody's wallet. Any 12 words open their wallet, Close
+        # forgets it, and unused it goes
         other = Client(site)
-        assert list(site.sessions) == [other.sid] and c.get('/')[0] == 403
         code, _, body = other.get('/')
         assert code == 200 and 'Open a wallet' in body and 'Confirmed balance' not in body, body
+        assert other.sid == '' and list(site.sessions) == [c.sid] and 'Confirmed balance' in c.get('/')[2]
         assert other.get('/vaults')[:2] == (303, '/') and other.post('/rescan', {})[:2] == (303, '/')
         assert other.post('/receive/new', {})[:2] == (303, '/') and other.post('/close', {})[:2] == (303, '/')
         body = other.get('/preferences')[2]
@@ -201,18 +202,17 @@ def main():
         code, where, _ = other.post('/open', {'words': p2, 'block': '0'})
         assert (code, where) == (303, '/') and not W(cl=other).check_words(dict(enumerate(phrase.split()))), (code, where)
         assert 'Confirmed balance' in other.get('/')[2] and 'action="/close"' in other.get('/preferences')[2]
-        # Close: this browser forgets everything, and stays in (its session goes on); nothing keeps a wallet no
+        # Close: this browser forgets everything, and its session ends with it; nothing keeps a wallet no
         # browser has (App.wallets holds it weakly)
         gone = weakref.ref(W(cl=other))
         ses(other).ask, ses(other).misses = [0, 1, 2], 2         # the three words asked, and those typed wrong: all go
         code, where, _ = other.post('/close', {})
-        assert (code, where) == (303, '/?done=closed') and W(cl=other) is None and other.sid in site.sessions, (code, where)
+        assert (code, where) == (303, '/?done=closed') and W(cl=other) is None, (code, where)
         assert ses(other).wallet is ses(other).pending is ses(other).ask is None and not ses(other).misses, vars(ses(other))
         body = other.get('/?done=closed')[2]
         assert 'Wallet closed: this browser forgot everything.' in body and 'href="/open"' in body, body
-        assert 'href="/new"' in body, body
-        gc.collect()
-        assert gone() is None, list(app.wallets)
+        assert 'href="/new"' in body and other.sid not in site.sessions, body
+        assert freed(lambda: gone() is None), list(app.wallets)
         code, where, _ = other.post('/open', {'words': ' ' + phrase.upper().replace(' ', '\n')})    # no block: the first
         assert (code, where) == (303, '/') and W(cl=other).birth == 0, (code, where, W(cl=other).birth)
         assert W(cl=other).check_words(dict(enumerate(phrase.split())))
@@ -233,10 +233,10 @@ def main():
             sv.service_actions()
         finally:
             sv.server_close()
-        assert W(cl=other) is None and ses(other)
-        c.enter()                                           # in again with this browser: the other one ends
-        assert list(site.sessions) == [c.sid] and c.post('/open', {'words': phrase})[:2] == (303, '/') and W()
-        print('coming in forgets everything, any words open their wallet, Close, forgotten when unused: ok')
+        assert W(cl=other) is None and list(site.sessions) == [c.sid]
+        assert c.post('/close', {})[:2] == (303, '/?done=closed')          # and this one opens it again, from its words
+        assert c.post('/open', {'words': phrase})[:2] == (303, '/') and W()
+        print('two browsers in, any words open their wallet, Close, forgotten when unused: ok')
 
         # every form says the network of its page: one sent from a page of another network does nothing
         assert 'name="page_net" value="regtest"' in c.get('/preferences')[2]
@@ -263,13 +263,13 @@ def main():
         assert 'No address given yet. Ask for one.' in body and 'action="/receive/new"' in body and W().issued == 0, body
         assert c.headers['Cross-Origin-Opener-Policy'] == 'same-origin' == c.headers['Cross-Origin-Resource-Policy']
         try:                                    # the page listens on this machine only, unless told on purpose
-            web.serve([], 0, os.path.join(tmp, 'url.txt'), listen='0.0.0.0')
+            web.serve([], 0, listen='0.0.0.0')
         except SystemExit as x:
             assert 'PQSBW_ALLOW_REMOTE' in str(x), x
         else:
             raise AssertionError('listening on 0.0.0.0 was not refused')
         try:                                    # IPv4 only: an IPv6 address says so, not a crash
-            web.serve([], 0, os.path.join(tmp, 'url.txt'), listen='::1')
+            web.serve([], 0, listen='::1')
         except SystemExit as x:
             assert 'IPv4 only' in str(x), x
         else:
@@ -323,8 +323,7 @@ def main():
 
         # closing, and opening it again: everything back from the chain, the spend with change included
         code, where, _ = c.post('/close', {})
-        gc.collect()
-        assert (code, where) == (303, '/?done=closed') and W() is None and not app.wallets, list(app.wallets)
+        assert (code, where) == (303, '/?done=closed') and W() is None and freed(lambda: not app.wallets), list(app.wallets)
         code, _, body = c.get('/open')
         assert code == 200 and 'name="block" value="0"' in body, body
         for words, why in (('abandon ' * 12, 'checksum'), ('one two three', 'write the 12 words'),
@@ -666,60 +665,39 @@ def main():
         c.extra = ''
         print('mainnet: ok')
 
-        # the address works once: it opens a session, and the file then holds the next one; the old one says so
-        used = c.enter()
-        assert web.read_url(site.url_file)[1] != used
-        code, _, body = c.go('GET', f'/?t={used}', token=False)
-        assert code == 403 and 'That address was used already' in body and 'web-url.txt' in body, body
-        assert c.get(f'/?t={used}')[:2] == (303, '/')       # with a session open, an old address only goes home
-        now = web.read_url(site.url_file)[1]
-        assert c.go('GET', f'/?t={now}%C3%A9', token=False)[0] == 403          # not the token, and no crash
-        assert c.go('GET', f'/?t={now[:-1]}', token=False)[0] == 403
-        assert list(site.sessions) == [c.sid]               # ...and a wrong one ends nothing, nor spends the right one
-        # the right one forgets everything (obre-cartera.sh): every session before ends, with the wallet it had open
+        # no key to come in: the first page is the only door. Any browser gets it, with no cookie, and an address of
+        # before 0.11.0, with its token, is only the page
+        nb = Client(site)
+        code, _, body = nb.get('/?t=' + 'a' * 32)
+        assert code == 200 and 'Open a wallet' in body and 'web-url.txt' not in body and not nb.set, (code, nb.set, body)
+        assert nb.get('/open')[0] == 200 and nb.get('/preferences')[0] == 200 and nb.sid == ''
+        assert nb.get('/vaults')[:2] == (303, '/') and nb.post('/rescan', {})[:2] == (303, '/')
+        assert nb.post('/close', {})[:2] == (303, '/') and nb.post('/logout', {})[:2] == (303, '/')
+        assert nb.go('GET', '/style.css', cookie=False)[0] == 200 and not site.sessions
+        # a session begins with a wallet and ends with it: its cookie then opens nothing, in this browser or another
         assert c.post('/open', {'words': phrase})[:2] == (303, '/') and W() is not None
-        other = Client(site)
-        assert list(site.sessions) == [other.sid] and c.get('/')[0] == 403
-        c.enter()
-        assert list(site.sessions) == [c.sid] and W() is None and 'Open a wallet' in c.get('/')[2]
-        # a name of its own: another host is refused, and the token is not spent by it
+        first = c.sid
+        assert first in site.sessions and f'{site.cookie()}={first}; HttpOnly; SameSite=Strict' in c.born, c.born
+        nb.sid = first[:-1]                                 # not its id, and no crash
+        assert 'Open a wallet' in nb.get('/')[2] and W() is not None
+        assert c.post('/close', {})[:2] == (303, '/?done=closed') and 'Open a wallet' in c.get('/')[2]
+        assert first not in site.sessions
+        nb.sid = first
+        assert 'Open a wallet' in nb.get('/')[2] and nb.get('/vaults')[:2] == (303, '/')
+        assert c.post('/open', {'words': phrase})[:2] == (303, '/') and c.sid != first and list(site.sessions) == [c.sid]
+        # a name of its own: another host is refused
         c.host = f'127.0.0.1:{site.port}'
-        now = web.read_url(site.url_file)[1]
-        assert c.get('/')[0] == 421 and c.go('GET', f'/?t={now}', token=False)[0] == 421
+        assert c.get('/')[0] == 421 and c.post('/close', {})[0] == 421
         c.host = site.hosts[0]
-        assert web.read_url(site.url_file)[1] == now and c.get('/')[0] == 200
-        # pqsbw url: a new token, and the one before stops working
-        fresh = web.write_url(site.url_file, site.hosts[0])
-        assert fresh.startswith(f'http://pqsbw.localhost:{site.port}/?t=')
-        assert c.go('GET', f'/?t={now}', token=False)[0] == 403 and c.go('GET', fresh[len(f'http://{site.hosts[0]}'):], token=False)[0] == 303
-        c.took()
-        # a session unused for SESSION_IDLE ends
-        site.sessions[c.sid].last -= web.SESSION_IDLE + 1
-        assert c.get('/')[0] == 403 and c.sid not in site.sessions
-        c.enter()
-        # entering again from a browser with a session ends that one: nobody else has its id
-        before = c.sid
-        code, where, _ = c.go('GET', f'/?t={web.read_url(site.url_file)[1]}')
-        got = [x for x in c.set if x.startswith(f'{site.cookie()}=')]
-        assert (code, where) == (303, '/') and len(got) == 1 and before not in site.sessions, (code, where, c.set)
-        c.sid = got[0].split(';')[0].split('=', 1)[1]
-        assert c.sid in site.sessions and c.get('/')[0] == 200
-        # a new token at every start of the page: the one before opens nothing, and the running page is not touched
-        uf, sd = os.path.join(tmp, 'start-url.txt'), os.path.join(tmp, 'start')
-        s1, h1 = web.start([('regtest', sd, node, None)], 0, uf)
+        assert 'Confirmed balance' in c.get('/')[2]
+        assert c.post('/close', {})[:2] == (303, '/?done=closed')
+        # starting the page writes nothing: no file with an address, and the running page is not touched
+        sd = os.path.join(tmp, 'start')
+        s1, h1 = web.start([('regtest', sd, node, None)], 0)
         h1.server_close()
-        first = web.read_url(uf)[1]
-        s2, h2 = web.start([('regtest', sd, node, None)], 0, uf)
-        h2.server_close()
-        assert web.read_url(uf)[1] != first and s2.enter(first) is None and web.Handler.site is site
-        print('the address works once, a name of its own, sessions that end, a new token at every start: ok')
-
-        # no logging out: a session ends after SESSION_IDLE unused or with the server; closing the wallet keeps it
-        assert c.post('/logout', {})[:2] == (303, '/') and c.get('/?out=1')[0] == 200 and c.sid in site.sessions
-        code, _, body = c.go('GET', '/', token=False)
-        assert code == 403 and 'web-url.txt' in body and 'logging out' not in body, body
-        assert c.go('GET', '/style.css', token=False)[0] == 200
-        print('no logging out: ok')
+        assert not [f for _, _, fs in os.walk(tmp) for f in fs if f.endswith('.txt')] and web.Handler.site is site
+        assert not s1.sessions
+        print('no key to come in, a session that lives as long as its wallet, a name of its own: ok')
 
         # the folder of a wallet of 0.9.2 or before: the page says so when it starts, reads none of it and touches
         # none of it; any words open their wallet from the chain
@@ -731,7 +709,7 @@ def main():
             open(os.path.join(od, n), 'w').write(text)
         err, sys.stderr = sys.stderr, io.StringIO()
         try:
-            so, ho = web.start([('regtest', od, node, None)], 0, os.path.join(tmp, 'old', 'web-url.txt'))
+            so, ho = web.start([('regtest', od, node, None)], 0)
             log = sys.stderr.getvalue()
         finally:
             sys.stderr = err

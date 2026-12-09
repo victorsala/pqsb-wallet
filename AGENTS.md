@@ -24,7 +24,7 @@ ticked.
 | `pqsbw/core/errors.py` | `WalletError`, what the wallet refuses |
 | `pqsbw/chain.py` | where the wallet reads the chain: `Esplora` (the default on signet, with `Failover` to a backup) or `Bitcoind`; `connect()` picks a wallet's |
 | `tests/esplora_fake.py` | an Esplora server over the regtest node, so the tests run the wallet against both sources |
-| `pqsbw/web.py` | the page: `Site` (port, hosts, the token's file, the sessions) serves one `App` a network (its node, its job folder and the wallets open on it); a browser has one wallet open at most; `pqsbw/style.css` its only style sheet; `pqsbw/i18n.py` the Catalan of every text, and amounts in sats or BTC |
+| `pqsbw/web.py` | the page: `Site` (port, hosts, the sessions) serves one `App` a network (its node, its job folder and the wallets open on it); a browser has one wallet open at most; `pqsbw/style.css` its only style sheet; `pqsbw/i18n.py` the Catalan of every text, and amounts in sats or BTC |
 | `pqsbw/__main__.py` | the command line (`python3 -m pqsbw --help`) |
 | `tests/` | `test_derive` (derivation and its frozen vectors), `test_regtest` (the whole wallet), `test_web` (the page), `test_cli` (the command line, with the words through a pipe) |
 | `tools/` | `regtest.sh` and `signet.sh`: a node for the wallet, started, stopped and spoken to (`cli`) |
@@ -48,8 +48,8 @@ with the same words would have its vaults spent): new words (`bip39.new_phrase()
 
 ## Rules for agents
 
-- Never print, log or paste the contents of a `seed.json` (0.8.9 or before), of a `lock.json`, or of `web-url.txt`
-  (its token), nor the words of any wallet, not even a test one. Never ask a user for their words or keys, and never
+- Never print, log or paste the contents of a `seed.json` (0.8.9 or before), of a `lock.json`,
+  nor the words of any wallet, not even a test one. Never ask a user for their words or keys, and never
   write the words anywhere: they live in the memory of what opened the wallet, and nowhere else.
 - Never close a wallet someone has open, nor delete the old wallet files (0.9.2 or before) of a folder in use without
   its owner's yes. Try things on a temporary folder, as the tests do.
@@ -63,9 +63,10 @@ with the same words would have its vaults spent): new words (`bip39.new_phrase()
 - **Standard library only**, plus `qrcode` (optional, for the QR) and PQSB's `qsb2`. Ask before adding anything.
 - **No JavaScript.** The Content-Security-Policy allows none, and that is a decision, not an omission: rows open with
   `<details>`, menus are lists of links, an id is copied by selecting it with one click (`user-select: all`).
-- **The page's defences:** a token in the address that works once and opens a session (`Site.enter`, which ends
-  every other session with its wallet: one browser is in at a time), kept in memory, that ends after `SESSION_IDLE` unused or on a restart (there is no logging out: Close forgets the wallet,
-  and the session, which holds nothing else, waits for the next 12 words); its cookie (named by port:
+- **The page's defences:** no key to come in (decided at 0.11.0: the first page, 12 words or new ones, is the only
+  door; do not add another). A session is a browser with a wallet open, or new words being written down: it gets its
+  cookie then (`Site.attach`, from `Handler._born`) and ends when it holds neither (`Site._expire`), so Close ends
+  it, and there is no logging out. Its cookie (named by port:
   `pqsbw_<port>`) under a name of its own, `pqsbw.localhost`, so that the services opened as 127.0.0.1 or localhost
   do not get it (cookies know no ports: a program on another port under this name would); the Host header
   against the configured hosts, the Origin of every POST, a CSRF field. Any 12 words open a wallet: there is
@@ -77,11 +78,11 @@ with the same words would have its vaults spent): new words (`bip39.new_phrase()
   overwrite what it frees, so the words leave the process's memory only when it restarts. A spend is signed only with
   three of them typed back (`Handler._three`, `_three_ok`), at the places the server chose; `MISSES` wrong in a row
   and the session drops the wallet. The chain server (Preferences) is the page's, a network's setting kept in
-  `config.json`: any session can change it, and signing still asks every server of `chain.witnesses`. `Referrer-Policy: same-origin` is needed: with `no-referrer`
+  `config.json`: whoever can open the page can change it, and signing still asks every server of `chain.witnesses`. `Referrer-Policy: same-origin` is needed: with `no-referrer`
   browsers send `Origin: null` and the forms fail. Everything written into the HTML goes through `e()`. No inline
   `style=` either: the CSP blocks it, so a class in `style.css`.
-- **A GET changes nothing.** It shows; a POST (with its CSRF field) acts. One exception, on purpose: `GET /?t=…`
-  spends the token and opens a session (a link must open the page). Receive shows an address already handed
+- **A GET changes nothing.** It shows; a POST (with its CSRF field) acts. One exception: `GET /new` draws the new
+  words it shows, which begins a session. Receive shows an address already handed
   out, and only "New address" hands one out: a browser that loads links ahead must not use up addresses.
 - **The page listens on this machine only** (`web.serve` refuses another `listen` without `allow_remote`): it is
   plain HTTP: its cookie, and the words typed in it, would cross the network in clear.

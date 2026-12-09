@@ -172,9 +172,6 @@ CA = {
     'PQSB wallet': 'Cartera PQSB',
     'Preferences': 'Preferències',
     'Network': 'Xarxa',
-    'This page needs its address with the token.': "Aquesta pàgina necessita la seva adreça amb el token.",
-    'That address was used already: each one opens the page once.':
-        'Aquesta adreça ja es va fer servir: cadascuna obre la pàgina un sol cop.',
     'a private test chain of this machine, with coins made on demand':
         "una cadena de proves privada d'aquesta màquina, amb monedes fetes quan cal",
     'the public test network: its coins have no value': 'la xarxa de proves pública: les seves monedes no tenen valor',
@@ -491,8 +488,6 @@ CA = {
         "El node encara s'està sincronitzant: bloc {h} de {all}. Espera't abans d'obrir una cartera.",
     'This browser forgets everything. To come back, type the 12 words, or make a new wallet.':
         'Aquest navegador ho oblida tot. Per tornar-hi, escriu les 12 paraules, o fes una cartera nova.',
-    'To come in, open the address in web-url.txt, in the data folder of the server. Each one works once, and the file then holds a new one. Coming in forgets everything before: one browser is in at a time. A session ends after 12 hours unused, or when the server restarts.':
-        "Per entrar, obre l'adreça de web-url.txt, a la carpeta de dades del servidor. Cada adreça serveix un sol cop, i després el fitxer en té una de nova. Entrar ho oblida tot: només hi ha un navegador dins alhora. Una sessió s'acaba després de 12 hores sense fer-la servir, o quan el servidor es reinicia.",
     'Type your 12 words, by hand. The wallet is read from the chain, and this server keeps nothing of it: it forgets it when you close it, or after 30 minutes unused.':
         "Escriu les teves 12 paraules, a mà. La cartera es llegeix de la cadena, i aquest servidor no en guarda res: l'oblida quan la tanques, o després de 30 minuts sense fer-la servir.",
     'Wallet closed: this browser forgot everything.':

@@ -1,7 +1,6 @@
 #!/bin/sh
 # The container's commands:
 #   serve        the wallet's page (the default), for PQSBW_NETWORKS (opening on PQSBW_NETWORK), on PQSBW_LISTEN:PQSBW_PORT
-#   url          print the page's address with its token (it opens the wallet once; then this prints the next one)
 #   bitcoind     a pruned signet node with block filters, its data in /bitcoin (writes bitcoin.conf the first time);
 #                only with docker/compose.node.yaml: by default the wallet reads a public Esplora server
 #   test         the three test suites, against a regtest node of their own in /tmp
@@ -20,9 +19,6 @@ cmd=${1:-serve}
 case "$cmd" in
 serve)
     exec python3 -m pqsbw serve "$@"
-    ;;
-url)
-    cat "${PQSBW_DATA:-/data}/web-url.txt"
     ;;
 bitcoind)
     # Reachable only inside the compose network: no port of it is published. Its cookie authenticates the wallet,

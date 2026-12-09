@@ -30,7 +30,7 @@ Una cartera a signet.
 
 - **La còpia de sempre: 12 paraules.** Una frase BIP39 estàndard genera, de manera determinista, milers de vaults postquàntics amb una derivació congelada i amb vectors de prova (`pqsb-wallet/v1`, vegeu
   [docs/DERIVATION.md](docs/DERIVATION.md)). La derivació és pròpia d'aquest projecte: altres carteres no trobaran aquests vaults.
-- **Cap cartera al servidor.** No es guarda res de cap cartera enlloc. Escrius les 12 paraules per obrir-la, siguin quines siguin, i tres d'elles per signar una despesa. Una sola cartera alhora: viu a la memòria mentre el teu navegador la fa servir, i s'oblida quan la tanques (o canvies de xarxa), després de 30 minuts sense fer-la servir o de 8 hores en total, i després de cinc errors seguits de les tres paraules. Ningú no et pot deixar fora: no hi ha cap lloc per ocupar.
+- **Cap cartera al servidor.** No es guarda res de cap cartera enlloc. Escrius les 12 paraules per obrir-la, siguin quines siguin, i tres d'elles per signar una despesa. Una sola cartera per navegador: viu a la memòria mentre el teu navegador la fa servir, i s'oblida quan la tanques (o canvies de xarxa), després de 30 minuts sense fer-la servir o de 8 hores en total, i després de cinc errors seguits de les tres paraules. Ningú no et pot deixar fora: no hi ha cap lloc per ocupar.
 - **Es reconstrueix amb les paraules, sense descarregar res.** Els saldos, l'historial i les despeses es llegeixen de la cadena cada cop que s'obre, a través d'un servidor Esplora (per defecte, mempool.space a signet i Blockstream a mainnet) o del teu node Bitcoin Core. Amb les 12 paraules n'hi ha prou.
 - **Una despesa per vault, sense excepcions.** Un vault PQSB només es pot signar un cop: una segona signatura en revelaria més secrets. Una despesa paga els destinataris i envia el canvi a un vault nou. Mentre la cartera és oberta, guarda cada despesa abans de mostrar-la i no signa mai un vault dos cops; un vault gastat a la cadena no es torna a signar mai. Una despesa signada i mai enviada s'oblida amb la cartera: si no arriba mai a la cadena, el vault es torna a signar.
 - **Comprovada abans d'emetre-la.** Cada transacció passa pel model de l'script de PQSB, per la biblioteca de consens de Bitcoin Core i per les regles de retransmissió de P2WSH abans que la cartera se la guardi. Abans de signar, tots els servidors de la cadena que fa servir han d'estar d'acord que la moneda hi és, confirmada i sense gastar.
@@ -49,14 +49,10 @@ Al nivell 80, l'anàlisi de PQSB situa la falsificació d'una despesa en uns 2^8
 ```bash
 git clone https://github.com/victorsala/pqsb-wallet.git && cd pqsb-wallet
 docker compose -f docker/compose.yaml up -d --build
-docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint url
 ```
 
-L'última ordre escriu l'adreça de la pàgina, `http://pqsbw.localhost:8771/?t=…`: obre-la amb un navegador del mateix
-ordinador. El seu token serveix un sol cop: obre una sessió en aquell navegador i ho oblida tot (qualsevol altre navegador que
-hi fos en queda fora, amb la cartera que tingués oberta: només n'hi ha un dins alhora), i després el fitxer té una
-adreça nova, així que torna a fer l'ordre per tornar a entrar. Una sessió s'acaba després de 12 hores sense fer-la servir
-o quan la pàgina es reinicia; tancar la cartera no la tanca, i tornar-hi només demana les 12 paraules. La pàgina només escolta a
+Després obre `http://pqsbw.localhost:8771` amb un navegador del mateix ordinador. No cal cap clau per entrar-hi: la
+portada és l'única porta, i demana 12 paraules o en fa de noves. La pàgina només escolta a
 `127.0.0.1:8771`, amb un nom propi perquè la seva galeta no vagi als altres serveis que obres com a 127.0.0.1 o
 localhost. Firefox i Chrome
 coneixen `pqsbw.localhost`; Safari només des de macOS 26 (en un macOS més antic, afegeix la línia
@@ -122,8 +118,7 @@ per a regtest o per llegir del teu node. `qrcode` és opcional i dibuixa els QR.
 
 ```bash
 export PQSB_APP=/camí/a/PQSB/pqai-btc-everything/implementation-app
-python3 -m pqsbw --network signet serve    # llegeix de mempool.space; diu on deixa l'adreça amb el token
-python3 -m pqsbw url                       # una adreça nova (cadascuna serveix un cop; l'anterior deixa de servir)
+python3 -m pqsbw --network signet serve    # llegeix de mempool.space; després obre http://pqsbw.localhost:8771
 ```
 
 La configuració (el node, la carpeta de dades, el port, l'idioma...) va per variables d'entorn o per
@@ -148,7 +143,7 @@ La configuració (el node, la carpeta de dades, el port, l'idioma...) va per var
 ## Què queda al disc
 
 Cap cartera: ni les paraules, ni una comprovació de les paraules, ni les adreces, ni les despeses. A `$PQSBW_DATA/`
-(carpeta 700, fitxers 600), `web-url.txt`: la propera adreça de la pàgina amb el token (cadascuna serveix un sol cop).
+(carpeta 700, fitxers 600), res.
 A `$PQSBW_DATA/<xarxa>/`, `config.json` si s'ha triat un servidor de la cadena per a aquella xarxa a Preferències. Mentre
 un vault signa, els fitxers del cercador, que en tenen els secrets, són a `jobs/sign-*/` d'aquesta carpeta, o a
 `PQSBW_JOBS` si hi és (una carpeta en memòria, com una de `/run`), i després s'esborren.
