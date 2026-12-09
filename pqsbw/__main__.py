@@ -8,7 +8,8 @@ import sys
 from . import VERSION, bip39
 from .chain import Bitcoind, ChainError, Esplora, connect, default_source, network_of
 from .config import NETWORKS, TEST_NETWORKS, Config, ConfigError
-from .wallet import Wallet, WalletError, _write_private, payments_of
+from .wallet import (HIGH_FEE_RATE, HIGH_FEE_SHARE, HIGH_FEE_TIMES, Wallet, WalletError, _write_private, payments_of,
+                     plan_id)
 
 
 def _datadir(a):
@@ -61,7 +62,7 @@ def cmd_init(a):
 
 def cmd_scan(a):
     w = _wallet(a)
-    s = w.scan()
+    s = w.scan(deep=a.deep)
     print(f"height {s['tip']}, {s['scanned']} vaults scanned, {len(s['vaults'])} shown")
     for v in s['vaults']:
         extra = f"  -> {v['record']['txid'][:16]}…" if v['record'] else ''
@@ -107,10 +108,21 @@ def cmd_send(a):
         print(f"  pay {sats(o['amount'])} to {o['to']}")
     print(f"vault {a.vault}: fee {sats(p['fee'])} ({p['fee_rate']:g} sat/vB), change {sats(p['change'])}"
           f"{' to a new vault' if p['change'] else ''}")
+    if p['change_to_fee']:
+        print(f"  the change, {sats(p['change_to_fee'])} sats, would cost more to spend than it holds: it goes to the fee")
+    yes = ('y', 's', 'yes', 'si', 'sí')
+    ok = a.high_fee_ok
+    if p['high_fee']:
+        print(f"  a high fee: {', '.join(k for k, _ in p['high_fee'])} (more than {HIGH_FEE_SHARE:.0%} of what leaves the "
+              f"wallet, {HIGH_FEE_TIMES} times the estimate or {HIGH_FEE_RATE} sat/vB)")
+        if not ok and not a.yes:
+            ok = input('pay this fee? [y/N] ').strip().lower() in yes
+        if not ok:
+            sys.exit('not signed: a high fee takes --high-fee-ok, or a yes')
     if not a.yes:
-        if input('sign it? a vault is signed once, ever [y/N] ').strip().lower() not in ('y', 's', 'yes', 'si', 'sí'):
+        if input('sign it? a vault is signed once, ever [y/N] ').strip().lower() not in yes:
             sys.exit('not signed')
-    r = w.spend(a.vault, pays, a.fee_rate, log=print)
+    r = w.spend(a.vault, pays, p['fee_rate'], log=print, expect=plan_id(p), high_fee_ok=ok)
     print(f"signed {r['txid']}: {r['vsize']:,} vB, {r['tries']:,} tries in {r['seconds']} s; written to vaults/{a.vault}.json")
     if r['change_vault'] is not None:
         print(f"change: {sats(r['change'])} sats to vault {r['change_vault']}, {w.address(r['change_vault'])}")
@@ -175,12 +187,15 @@ def main():
     s.add_argument('--rpc'); s.add_argument('--cookie'); s.add_argument('--esplora', help='read the chain from this Esplora server')
     s.add_argument('--birth', type=int, help='the first block to read (new words: the tip now; restored: 0)')
     s.set_defaults(f=cmd_init)
-    sub.add_parser('scan', help='every vault, its coins and its status').set_defaults(f=cmd_scan)
+    s = sub.add_parser('scan', help='every vault, its coins and its status')
+    s.add_argument('--deep', action='store_true', help='look RESTORE_GAP vaults past the last one used, not GAP')
+    s.set_defaults(f=cmd_scan)
     s = sub.add_parser('receive', help='an address to be paid at'); s.add_argument('--new', action='store_true'); s.set_defaults(f=cmd_receive)
     s = sub.add_parser('show', help='one vault'); s.add_argument('vault', type=int); s.set_defaults(f=cmd_show)
     s = sub.add_parser('send', help='sign the one spend of a vault: send N ADDRESS SATS [ADDRESS SATS ...]')
     s.add_argument('vault', type=int); s.add_argument('pays', nargs='+', help='ADDRESS SATS pairs; SATS all takes what is left')
     s.add_argument('--fee-rate', type=float); s.add_argument('--yes', action='store_true')
+    s.add_argument('--high-fee-ok', action='store_true', help='sign even with a high fee (see plan)')
     s.set_defaults(f=cmd_send)
     s = sub.add_parser('hex', help='the signed spend of a vault, as hex'); s.add_argument('vault', type=int); s.set_defaults(f=cmd_hex)
     s = sub.add_parser('broadcast', help='send it through the chain source'); s.add_argument('vault', type=int); s.set_defaults(f=cmd_broadcast)

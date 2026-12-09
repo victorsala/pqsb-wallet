@@ -77,7 +77,11 @@ s'importa després de marcar una casella que ho diu. Les mateixes 12 paraules do
 - Rebre diu quant costarà gastar aquell vault amb la comissió d'avui. Una despesa fa uns 1.220 vB (més que una de
   normal: la signatura PQSB és llarga), així que rep-hi força més que la comissió, o se'n quedarà la major part.
 - Enviar signa i després mostra la transacció: l'envies des de la pàgina, pel servidor de la cadena, o copies l'hex al
-  teu node. Un vault només es signa un cop: tria bé la comissió, perquè després no es pot apujar.
+  teu node. Un vault només es signa un cop: tria bé la comissió, perquè després no es pot apujar. Una comissió de més
+  d'una quarta part del que surt de la cartera, de més de 10 vegades l'estimació del servidor o de més de 100 sat/vB
+  demana marcar una casella abans, i un canvi que costaria més de gastar que el que val va a la comissió.
+- Rebre no dona cap adreça nova mentre les 19 últimes que ha donat no s'hagin cobrat: una cartera restaurada des de
+  les paraules mira 20 vaults més enllà de l'últim usat (100 la primera vegada, i a Vaults amb «Mira 100 vaults més enllà»).
 - Les despeses PQSB són transaccions estàndard normals: els nodes les retransmeten i els miners les minen tal com són,
   sense cap camí especial cap a un miner.
 

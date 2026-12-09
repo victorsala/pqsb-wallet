@@ -1,5 +1,20 @@
 # Changes
 
+## 0.8.1
+
+Safety fixes:
+
+- New address gives no new one while the last 19 given in a row are unpaid: a wallet restored from its words looks
+  20 vaults past the last one used, and would not find a payment further on. The change of a spend has no limit.
+- The first read after an import looks 100 vaults past the last one used, and so does "Look 100 vaults further" on
+  Vaults (`scan --deep`), for coins paid to addresses an older version gave further on.
+- A high fee takes a tick in a box before signing: above a quarter of what leaves the wallet, ten times the chain
+  source's estimate, or 100 sat/vB (`send` asks twice, or takes `--high-fee-ok`).
+- Sign signs the spend the summary showed, at its exact fee rate: if the chain or the fee changed meanwhile, it asks
+  to check it again.
+- Change that would cost more to spend than it holds goes to the fee, and the summary says so.
+- A fee rate that is not a number (`inf`, `nan`, words) is refused with a message, not an internal error.
+
 ## 0.8.0
 
 Safety fixes:

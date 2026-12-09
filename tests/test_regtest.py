@@ -4,13 +4,14 @@ New 12 words in a temporary folder each run: receive, balances, the errors befor
 of all, the one-spend rule, a vault paid twice, a vault paid after its spend, a restore from the words alone, and the
 same wallet read from an Esplora server (tests/esplora_fake.py) instead of the node."""
 import json
+import math
 import os
 import shutil
 import tempfile
 
 from pqsbw import bip39
 from pqsbw.chain import Bitcoind, ChainError, Esplora, Failover, network_of
-from pqsbw.wallet import Wallet, WalletError
+from pqsbw.wallet import GAP, RESTORE_GAP, Wallet, WalletError
 from qsb2 import p2wsh_tags
 from qsb2.tx import parse_tx
 
@@ -75,6 +76,18 @@ class Liar:
         return getattr(self.node, name)
 
 
+class Estimate:
+    """The regtest node, with a fee estimate of its own."""
+    def __init__(self, node, rate):
+        self.node, self.rate = node, rate
+
+    def fee_rate(self):
+        return self.rate
+
+    def __getattr__(self, name):
+        return getattr(self.node, name)
+
+
 def main():
     no_cookie()
     tmp = tempfile.mkdtemp(prefix='pqsbw-test-')
@@ -116,6 +129,26 @@ def main():
         refused(lambda: w.plan(0, [(to, 1000), (a1, 2000)]), 'address 2 is your vault 1, which was used already')
         assert w.plan(0, [(w.address(7), 1000)])['payments'][0]['amount'] == 1000     # one never used: fine
         print('refusals before signing: ok')
+
+        # fees: a high one is signed only with a yes to it, and a spend only as its plan was checked; change that would
+        # cost more to spend than it holds goes to the fee
+        assert [k for k, _ in w.plan(0, [(to, 1_000)], fee_rate=2)['high_fee']] == ['share']
+        assert w.plan(0, [(to, 50_000)], fee_rate=2)['high_fee'] == []
+        refused(lambda: w.spend(0, [(to, 1_000)], 2), 'is high (share)')
+        refused(lambda: w.spend(0, [(to, 50_000)], 2, expect='0' * 32), 'not the one you checked')
+        wf = Wallet(os.path.join(tmp, 'a'), Estimate(node, 0.4))     # under 1: counts as 1, the least it signs
+        assert [k for k, _ in wf.plan(0, [(to, 50_000)], fee_rate=11)['high_fee']] == ['times']
+        assert wf.plan(0, [(to, 50_000)], fee_rate=9)['high_fee'] == []
+        refused(lambda: w.plan(0, [(to, 1_000)], fee_rate=float('inf')), 'not a number')
+        refused(lambda: w.plan(0, [(to, 1_000)], fee_rate=float('nan')), 'not a number')
+        pl = w.plan(0, [(to, 50_000)], fee_rate=2)
+        worth = math.ceil(2 * w.lock(0).spend_vsize(b'\x00\x20' + bytes(32)))
+        small = w.plan(0, [(to, 100_000 - pl['fee'] - 331)], fee_rate=2)
+        assert (small['change'], small['change_to_fee'], small['fee']) == (0, 331, pl['fee'] + 331), small
+        kept = w.plan(0, [(to, 100_000 - pl['fee'] - worth)], fee_rate=2)
+        assert (kept['change'], kept['change_to_fee']) == (worth, 0), (kept, worth)
+        assert w.record(0) is None and w.issued == 2
+        print('fees: a high one takes a yes, a spend is signed as checked, change not worth its spend goes to the fee: ok')
 
         # a chain source that says a coin is worth ten times more, with the funding transaction rewritten to match: its
         # txid is not the one it names, so nothing is signed and the vault can still make its one spend
@@ -208,10 +241,10 @@ def main():
 
         # after the import, spends this copy did not sign: one with change to a new vault comes from another copy of
         # the words; one that sends it all away shows as 'elsewhere'
-        r2 = w.spend(2, [(to, 5_000)])
+        r2 = w.spend(2, [(to, 10_000)])
         w.broadcast(2)
         n, an = w.receive()
-        fund(an, 9_000)
+        fund(an, 12_000)
         mine()
         r3 = w.spend(n, [(to, None)])
         w.broadcast(n)
@@ -250,7 +283,7 @@ def main():
             assert ex.tx_hex(r['txid']) == node.tx_hex(r['txid'], fake.where.get(r['txid']))
             mine()
             k = next(v['index'] for v in we.scan()['vaults'] if v['status'] == 'protected')
-            rk = we.spend(k, [(to, 2_000)])
+            rk = we.spend(k, [(to, 2_000)], high_fee_ok=True)
             assert we.broadcast(k) == rk['txid']
             mine()
             assert {v['index']: v['status'] for v in w.scan()['vaults']}[k] == 'spent'
@@ -305,6 +338,30 @@ def main():
         wd.forget()
         assert sorted(os.listdir(os.path.join(tmp, 'd'))) == ['vaults'] and not os.listdir(os.path.join(tmp, 'd', 'vaults'))
         print('closing waits for confirmations, and a close cut short adopts again: ok')
+
+        # new addresses stop at GAP - 1 unpaid in a row, so a restore from the words finds every payment; the first
+        # scan after an import, and scan(deep=True), look RESTORE_GAP vaults past the last one used
+        pe = bip39.new_phrase()
+        Wallet.create(os.path.join(tmp, 'e'), 'regtest', pe)
+        we = Wallet(os.path.join(tmp, 'e'), node)
+        assert we.receive()[0] == 0
+        for k in range(1, GAP - 1):
+            assert we.receive(new=True)[0] == k
+        refused(lambda: we.receive(new=True), f'{GAP - 1} addresses given in a row have not been paid')
+        assert we.receive()[0] == 0 and we.issued == GAP - 1        # the first unpaid one, as before
+        fund(we.address(GAP - 2), 1_500_000)                        # the last one given is paid: one more can be given
+        assert we.receive(new=True)[0] == GAP - 1
+        mine()
+        assert 'rate' in [k for k, _ in we.plan(GAP - 2, [(to, 1_000_000)], fee_rate=150)['high_fee']]
+        far = GAP + RESTORE_GAP // 2
+        fund(we.address(far), 20_000)                               # where no address is given any more
+        mine()
+        assert we.scan()['total']['confirmed'] == 1_500_000
+        assert we.scan(deep=True)['total']['confirmed'] == 1_520_000 and we.issued == far + 1, we.issued
+        assert we.scan()['total']['confirmed'] == 1_520_000         # known from now on
+        Wallet.create(os.path.join(tmp, 'f'), 'regtest', pe, restore=True)
+        assert Wallet(os.path.join(tmp, 'f'), node).scan()['total']['confirmed'] == 1_520_000
+        print('new addresses stop at GAP - 1 unpaid, and a restore looks further: ok')
 
         # another phrase sees none of it
         Wallet.create(os.path.join(tmp, 'c'), 'regtest', bip39.new_phrase())

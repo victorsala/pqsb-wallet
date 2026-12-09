@@ -240,6 +240,29 @@ CA = {
     'That page was of {was}, and the wallet is now on {now}: nothing was done. Open the page again.':
         "Aquella pàgina era de {was}, i ara la cartera és a {now}: no s'ha fet res. Torna a obrir la pàgina.",
     'another network': 'una altra xarxa',
+    'There is no new address yet: the last {n} given have not been paid. A wallet restored from its words looks only '
+    '{gap} vaults past the last one used, and it would not find a payment further on. Give this one, or wait until one '
+    'of them is paid.':
+        "Encara no hi ha cap adreça nova: les {n} últimes que s'han donat no s'han cobrat. Una cartera restaurada des de "
+        "les paraules només mira {gap} vaults més enllà de l'últim usat, i no trobaria un pagament més lluny. Dona "
+        "aquesta, o espera que se'n cobri alguna.",
+    'Missing coins?': 'Hi falten monedes?',
+    'The wallet looks {gap} vaults past the last one used ({deep} after an import). A payment to an address given '
+    'further on, by an older version that gave more in a row, shows up if it looks further.':
+        "La cartera mira {gap} vaults més enllà de l'últim usat ({deep} després d'importar). Un pagament a una adreça "
+        "donada més lluny, per una versió antiga que en donava més seguides, apareix si mira més enllà.",
+    'Look {n} vaults further': 'Mira {n} vaults més enllà',
+    'Read {n} vaults from the chain.': "S'han llegit {n} vaults de la cadena.",
+    'the fee rate «{r}» is not a number of sat/vB': 'la comissió «{r}» no és un nombre de sat/vB',
+    'it is {pct} % of what leaves the wallet': 'és el {pct} % del que surt de la cartera',
+    'it is more than {r} sat/vB': 'passa de {r} sat/vB',
+    'it is more than {k} times the estimate of the chain source ({r} sat/vB)':
+        "és més de {k} vegades l'estimació de la font de la cadena ({r} sat/vB)",
+    'This fee is high: {why}. A vault cannot be signed again with another fee.':
+        'Aquesta comissió és alta: {why}. Un vault no es pot tornar a signar amb una altra comissió.',
+    'Yes, I want to pay this fee: {fee}.': 'Sí, vull pagar aquesta comissió: {fee}.',
+    'The change, {x}, would cost more to spend than it holds: it goes to the fee.':
+        'El canvi, {x}, costaria més de gastar que el que val: va a la comissió.',
     'the wallet is busy (signing?): try again in a while':
         "la cartera està ocupada (signant?): torna-ho a provar d'aquí a una estona",
     'QR code of the address': "codi QR de l'adreça",

@@ -2,6 +2,7 @@
 (language, unit, network, chain server) and logging out, against the regtest node of tools/regtest.sh: python3 -m tests.test_web
 
 A server on a free port and a temporary folder each run; the live wallets are not touched."""
+import html
 import http.client
 import os
 import re
@@ -13,7 +14,7 @@ from http.server import ThreadingHTTPServer
 
 from pqsbw import web
 from pqsbw.chain import Esplora
-from pqsbw.wallet import Wallet, WalletError
+from pqsbw.wallet import GAP, Wallet, WalletError
 from tests.test_regtest import faucet, fund, mine, node
 
 
@@ -180,6 +181,10 @@ def main():
         assert [(v['address'], v['status']) for v in after['vaults']] == [(v['address'], v['status']) for v in before['vaults']]
         rb = app.w.record(0)
         assert rb['recovered'] and (rb['txid'], rb['change'], rb['change_vault']) == (r['txid'], r['change'], r['change_vault'])
+        assert app.w.last['scanned'] > 100                  # the first scan after an import looks further
+        assert 'Look 100 vaults further' in c.get('/vaults')[2]
+        assert c.post('/rescan', {'deep': '1'})[:2] == (303, '/vaults?show=all&done=deep')
+        assert 'Read 1' in c.get('/vaults?show=all&done=deep')[2]
         code, _, body = c.get('/?done=restored')
         assert code == 200 and 'Wallet restored' in body, body
         print('import: ok')
@@ -241,6 +246,27 @@ def main():
         assert app.w.vault(i)['status'] == 'protected'
         c.extra = ''
         print('unit: ok')
+
+        # fees on the page: a rate that is no number is said so; a high fee needs its box; Sign signs only the plan the
+        # summary showed, at its exact rate
+        for bad in ('inf', 'abc'):
+            code, _, body = c.post(f'/send/{i}', {'n': '1', 'unit': 'sats', 'to0': to, 'amt0': '1000', 'rate': bad, 'action': 'check'})
+            assert code == 200 and 'is not a number of sat/vB' in body and 'Check the spend' not in body, body
+        code, _, body = c.post(f'/send/{i}', {'n': '1', 'unit': 'sats', 'to0': to, 'amt0': '1000', 'rate': '2', 'action': 'check'})
+        assert code == 200 and 'This fee is high: it is ' in body and 'name="high_fee" value="yes" required' in body, body
+        sign = re.search(rf'action="/send/{i}/sign">(.*?)</form>', body).group(1)
+        form = {k: html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)">', sign)}
+        assert form['rate'] == '2.0' and len(form['plan']) == 32 and form['amt0'] == '1000', form
+        code, _, body = c.post(f'/send/{i}/sign', form)
+        assert code == 400 and 'is high' in body and app.w.record(i) is None, body
+        code, _, body = c.post(f'/send/{i}/sign', dict(form, high_fee='yes', plan='0' * 32))
+        assert code == 400 and 'not the one you checked' in body and app.w.record(i) is None, body
+        code, _, body = c.post(f'/send/{i}/sign', dict(form, high_fee='yes', amt0='1001'))
+        assert code == 400 and 'not the one you checked' in body and app.w.record(i) is None, body
+        code, where, _ = c.post(f'/send/{i}/sign', dict(form, high_fee='yes'))
+        assert (code, where) == (303, f'/vault/{i}?done=signed') and app.w.record(i)['amount'] == 1_000, (code, where)
+        app.w.last = None
+        print('fees on the page: ok')
 
         # the chain server, changed in Preferences: an Esplora server that answers is kept in the wallet's config.json
         # and read from at once; one that does not changes nothing; the default takes the file away
@@ -324,6 +350,11 @@ def main():
         size = m.w.spend_cost(0)[0]
         assert 600 < size < 2000 and f'({size:,} vB)' in body and 'Spending this vault will cost about' in body, (size, body)
         del m.w.fee_rate
+        for k in range(GAP - 2):                # vault 0 was given above: New address up to GAP - 1 unpaid, then a note
+            assert c.post('/receive/new', {})[:2] == (303, '/receive')
+        code, _, body = c.post('/receive/new', {})
+        assert code == 200 and 'There is no new address yet: the last 19 given' in body, body
+        assert 'action="/receive/new"' not in body and m.w.issued == GAP - 1 and m.w.address(0) in body, m.w.issued
         c.extra = '; pqsbw_net=signet'
         assert 'class="real"' not in c.get('/')[2]
         c.extra = ''

@@ -74,7 +74,9 @@ so. The same 12 words give other vaults on each network.
 - Receive says what spending that vault will cost at today's fee rate. A spend is about 1,220 vB (more than an ordinary
   one: the PQSB signature is long), so receive well above its fee, or it takes most of the coin.
 - Send signs, then shows the transaction: send it from the page, through the chain server, or copy its hex to your own
-  node. A vault is signed once, so pick the fee rate with care: it cannot be raised later.
+  node. A vault is signed once, so pick the fee rate with care: it cannot be raised later. A fee above a quarter of
+  what leaves the wallet, ten times the server's estimate or 100 sat/vB takes a tick in a box first, and change that
+  would cost more to spend than it holds goes to the fee.
 - PQSB spends are ordinary standard transactions: nodes relay them and miners mine them as they are, with no special
   path to a miner.
 
@@ -137,10 +139,10 @@ The page has no TLS: keep it on localhost or behind a tunnel, never open on a ne
 | command | what it does |
 |---|---|
 | `init` / `init --restore` | new words, or yours, read without echo |
-| `scan` | every vault, its status and the totals |
+| `scan [--deep]` | every vault, its status and the totals; `--deep` looks 100 vaults past the last one used |
 | `receive [--new]` | an address to be paid at |
 | `show N` | the movements of vault N |
-| `send N ADDRESS SATS [ADDRESS SATS ...]` | sign the one spend of vault N (it asks first); `all` for SATS takes what is left |
+| `send N ADDRESS SATS [ADDRESS SATS ...]` | sign the one spend of vault N (it asks first, twice for a high fee, or `--high-fee-ok`); `all` for SATS takes what is left |
 | `hex N` | the signed spend as hex, to send from your own node |
 | `broadcast N` | send it |
 | `lock-json N FILE` | the vault as PQSB's `lock.json` (mode 600, never printed) |
@@ -176,6 +178,8 @@ once every spend is confirmed. That is also why closing the wallet waits for the
   derivation and of the wallet, and spending vaults that were paid twice.
 - One coin per vault, and one spend per vault: PQSB's design, not a shortcut.
 - A fee of at least 1 sat/vB: a vault cannot be signed again with a higher fee.
+- No new address while the last 19 given are unpaid: a wallet restored from its words looks 20 vaults past the last
+  one used (100 at its first read, and on Vaults with "Look 100 vaults further").
 - The derivation is this project's own. Other wallets do not see these vaults.
 
 ## Development
