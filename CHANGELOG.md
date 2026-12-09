@@ -1,5 +1,20 @@
 # Changes
 
+## 0.8.0
+
+Safety fixes:
+
+- Before signing, the wallet checks that the funding transaction the chain source sends is the one it names (its
+  txid), and that it pays the vault; otherwise nothing is signed.
+- Closing the wallet waits until every spend it signed is confirmed (once on the test networks, six times on
+  mainnet), not only sent: a spend that dropped out of the mempool after closing would leave its vault looking
+  unspent to a restore.
+- A close cut short leaves a wallet that takes the chain's spends as its own again, as after an import.
+- A payment to one of the wallet's own vaults that was used already (paid, signed or holding change) is refused: a
+  second coin there could not be spent.
+- Every form carries the network of its page: one sent after the network changed in another tab does nothing.
+- The docs say what the code does: mainnet is offered, a spend is about 1,220 vB, and the folder of `web-url.txt`.
+
 ## 0.7.3
 
 - The page of a vault signed and not sent says what happens if you change your mind: the coins stay in the vault,

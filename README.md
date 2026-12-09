@@ -71,7 +71,7 @@ so. The same 12 words give other vaults on each network.
 
 - It reads the chain from Blockstream's Esplora server (`https://blockstream.info/api`), and from mempool.space's
   (`https://mempool.space/api`) when that one does not answer; or from your own node, which shows nothing to anyone.
-- Receive says what spending that vault will cost at today's fee rate. A spend is about 1,200 vB (more than an ordinary
+- Receive says what spending that vault will cost at today's fee rate. A spend is about 1,220 vB (more than an ordinary
   one: the PQSB signature is long), so receive well above its fee, or it takes most of the coin.
 - Send signs, then shows the transaction: send it from the page, through the chain server, or copy its hex to your own
   node. A vault is signed once, so pick the fee rate with care: it cannot be raised later.
@@ -167,7 +167,8 @@ The page has no TLS: keep it on localhost or behind a tunnel, never open on a ne
 In `$PQSBW_DATA/<network>/` (mode 700, every file 600): `seed.json` (the words, **in clear**), `state.json` (how many
 addresses were given) and `vaults/N.json` (the signed spend of vault N, written before it is shown). In `$PQSBW_DATA/`
 itself, `web-url.txt`: the page's address with its token. With the words alone the coins and the history come back; `vaults/*.json` only
-matters for a spend signed and not yet sent.
+matters for a spend signed and not yet confirmed. Never put back an old copy of this folder: restore from the words,
+once every spend is confirmed. That is also why closing the wallet waits for them.
 
 ## Limits
 

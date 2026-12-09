@@ -8,7 +8,8 @@ the user's side and `docs/DERIVATION.md` the one part that can never change.
 A minimal Bitcoin wallet in which every address is a SegWit PQSB vault (`p2wsh-tags`, level 80, from Espresso
 Systems' [PQSB](https://github.com/EspressoSystems/PQSB)). Thousands of vaults come from 12 BIP39 words; balances,
 history and the wallet's own spends are read back from the chain. A web page with no JavaScript, in English and
-Catalan, and a command line. Regtest and signet only: the code refuses every other network.
+Catalan, and a command line. Regtest, signet and mainnet; mainnet only after a box that says it is not audited is
+ticked.
 
 ## Layout
 

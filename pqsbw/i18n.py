@@ -237,6 +237,9 @@ CA = {
     'Error': 'Error',
     'Could not do it': "No s'ha pogut fer",
     'internal error: see the service log': 'error intern: mira el registre del servei',
+    'That page was of {was}, and the wallet is now on {now}: nothing was done. Open the page again.':
+        "Aquella pàgina era de {was}, i ara la cartera és a {now}: no s'ha fet res. Torna a obrir la pàgina.",
+    'another network': 'una altra xarxa',
     'the wallet is busy (signing?): try again in a while':
         "la cartera està ocupada (signant?): torna-ho a provar d'aquí a una estona",
     'QR code of the address': "codi QR de l'adreça",
@@ -305,6 +308,12 @@ CA = {
         'Ara no es pot tancar: el vault {links} té una despesa signada però no emesa. Només aquesta còpia la coneix. Si '
         'tanques i després restaures, el vault es podria tornar a signar, i cada signatura en mostra més secrets. '
         'Emet-la abans.',
+    'It cannot be closed yet: the spend of vault {links} is sent but does not have {conf} yet. If it dropped out of the '
+    'mempool after you close, a restore would see the vault unspent, and it could be signed a second time. Come back '
+    'once it is confirmed.':
+        "Encara no es pot tancar: la despesa del vault {links} s'ha emès però encara no té {conf}. Si sortís del mempool "
+        "després de tancar, una restauració veuria el vault sense gastar, i es podria signar una segona vegada. Torna "
+        "quan estigui confirmada.",
     'It erases from this server the 12 words and the records of the spends. The money does not move: it is on the '
     'chain, and all of it comes back if you import the words.':
         "Esborra d'aquest servidor les 12 paraules i els registres de les despeses. Els diners no es mouen: són a la "

@@ -1,6 +1,6 @@
 """The wallet's web page: python3 -m pqsbw serve. It listens where pqsbw/config.py says (127.0.0.1 by default).
 
-A token in the first URL (written to <datadir>/web-url.txt, 600) sets a cookie; every request needs it, and a Host the
+A token in the first URL (written to web-url.txt, 600, in the data folder) sets a cookie; every request needs it, and a Host the
 config does not list is refused. No JavaScript: the Content-Security-Policy allows none. The lock secrets are never on a
 page. The 12 words are on one only when a new wallet is made, and when the one taking it off this machine asks to see
 them.
@@ -33,7 +33,7 @@ from .chain import ChainError
 from .config import BACKUP_ESPLORA, DEFAULT_ESPLORA, TEST_NETWORKS
 from .i18n import (LANGS, UNITS, amount, amount_input, amount_n, count, day_label, lang, num, parse_amount, plural,
                    set_lang, set_unit, short_when, t, unit, unit_code)
-from .wallet import Wallet, WalletError, _write_private, payments_of
+from .wallet import SETTLED, Wallet, WalletError, _write_private, payments_of
 
 try:
     import qrcode
@@ -297,7 +297,10 @@ class Handler(BaseHTTPRequestHandler):
         return {k: v[0] for k, v in f.items()}
 
     def _csrf(self):
-        return f'<input type="hidden" name="csrf" value="{e(self.site.csrf)}">'
+        """What every form carries: the form token, and the network of the page it is on (the network cookie may have
+        changed since, in another tab)."""
+        return (f'<input type="hidden" name="csrf" value="{e(self.site.csrf)}">'
+                f'<input type="hidden" name="page_net" value="{e(self.app.network)}">')
 
     @staticmethod
     def _empty(text):
@@ -372,6 +375,10 @@ class Handler(BaseHTTPRequestHandler):
             if not same(f.get('csrf', ''), self.site.csrf):
                 return self._send(403, 'bad form token', 'text/plain')
             p = self.path.split('?')[0].strip('/').split('/')
+            if p not in (['preferences'], ['logout']) and f.get('page_net') != self.app.network:
+                was = f.get('page_net') if f.get('page_net') in self.site.apps else t('another network')
+                return self._error(t('That page was of {was}, and the wallet is now on {now}: nothing was done. Open the '
+                                     'page again.', was=was, now=self.app.network))
             if p == ['preferences']:
                 return self.post_prefs(f)
             if p == ['logout']:
@@ -653,13 +660,19 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ taking the wallet off this machine
     def page_close(self, error=None):
         s = self.app.scan(force=True)
-        signed = [v['index'] for v in s['vaults'] if v['status'] == 'signed']
-        if signed:
-            links = ', '.join(f'<a href="/vault/{i}">{i}</a>' for i in signed)
-            body = (f'<h1>{e(t("Close the wallet"))}</h1><p class="note">'
-                    + t('It cannot be closed now: vault {links} has a spend signed but not sent. Only this copy knows it. '
+        signed, waiting = self.app.w.unsettled(s)
+        if signed or waiting:
+            links = ', '.join(f'<a href="/vault/{i}">{i}</a>' for i in signed or waiting)
+            if signed:
+                why = t('It cannot be closed now: vault {links} has a spend signed but not sent. Only this copy knows it. '
                         'If you close and then restore, the vault could be signed again, and each signature shows more of '
-                        'its secrets. Send it first.', links=links) + '</p>')
+                        'its secrets. Send it first.', links=links)
+            else:
+                why = t('It cannot be closed yet: the spend of vault {links} is sent but does not have {conf} yet. If it '
+                        'dropped out of the mempool after you close, a restore would see the vault unspent, and it could be '
+                        'signed a second time. Come back once it is confirmed.', links=links,
+                        conf=plural(SETTLED.get(self.app.network, 1), '{n} confirmation', '{n} confirmations'))
+            body = f'<h1>{e(t("Close the wallet"))}</h1><p class="note">{why}</p>'
             return self._page(t('Close the wallet'), body)
         if not self.app.ask or error is None:
             self.app.ask = three()

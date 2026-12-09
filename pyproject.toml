@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pqsb-wallet"
 dynamic = ["version"]
-description = "A 100% post-quantum Bitcoin wallet on Espresso Systems' PQSB vaults (regtest and signet only)"
+description = "A 100% post-quantum Bitcoin wallet on Espresso Systems' PQSB vaults"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

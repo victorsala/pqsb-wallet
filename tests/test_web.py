@@ -28,8 +28,10 @@ class Client:
         c = http.client.HTTPConnection('127.0.0.1', port, timeout=900)
         h = {'Host': f'127.0.0.1:{port}', 'Cookie': (f'{self.site.cookie()}={self.site.token}' if token else 'x=1') + self.extra}
         body = None
-        if form is not None:
-            body = urllib.parse.urlencode(dict(form, csrf=self.site.csrf))
+        if form is not None:                # the network of the page the form is on, as _csrf writes it
+            net = re.search(r'pqsbw_net=(\w+)', self.extra)
+            net = self.site.apps[net.group(1) if net and net.group(1) in self.site.apps else self.site.default].network
+            body = urllib.parse.urlencode({'csrf': self.site.csrf, 'page_net': net, **form})
             h.update({'Content-Type': 'application/x-www-form-urlencoded', 'Origin': f'http://127.0.0.1:{port}'})
         c.request(method, path, body, h)
         r = c.getresponse()
@@ -114,6 +116,14 @@ def main():
         assert c.get('/new')[:2] == (303, '/') and c.get('/import')[:2] == (303, '/')
         print('new wallet: ok')
 
+        # every form says the network of its page: one sent from a page of another network does nothing
+        assert 'name="page_net" value="regtest"' in c.get('/preferences')[2]
+        code, _, body = c.post('/receive/new', {'page_net': 'signet'})     # a network this page does not offer
+        assert code == 400 and 'That page was of another network' in body and 'nothing was done' in body, body
+        assert app.w.issued == 0
+        assert c.post('/rescan', {'page_net': ''})[0] == 400 and app.w.issued == 0
+        print('the network of each form: ok')
+
         # some coins, and a spend signed but not sent: the wallet cannot be taken off
         a0 = app.w.address(0)
         assert a0 in c.get('/receive')[2]
@@ -131,9 +141,12 @@ def main():
         app.ask = None
         assert c.post('/close', {})[:2] == (303, '/close') and os.path.exists(os.path.join(d, 'seed.json'))
         app.w.broadcast(0)
+        app.w.last = None
+        code, _, body = c.get('/close')                 # sent, in the mempool: not yet either
+        assert code == 200 and 'cannot be closed yet' in body and '1 confirmation' in body and 'name="p' not in body, body
         mine()
         before = app.w.scan()
-        print('no logout while a spend is signed and not sent: ok')
+        print('no closing while a spend is signed and not sent, or sent and not confirmed: ok')
 
         # taking it off: the words on request, three typed back, then nothing left of it but the token
         code, _, body = c.get('/close')
@@ -279,6 +292,8 @@ def main():
         c.extra = '; pqsbw_net=signet'
         body = c.get('/')[2]
         assert 'No wallet' in body and '>signet</a>' in body, body
+        code, _, body = c.post('/receive/new', {'page_net': 'regtest'})     # a regtest page's form, once signet is picked
+        assert code == 400 and 'That page was of regtest, and the wallet is now on signet' in body, body
         c.extra = '; pqsbw_net=nowhere'          # a network the server does not offer: the first one
         assert 'Confirmed balance' in c.get('/')[2]
         c.extra = ''

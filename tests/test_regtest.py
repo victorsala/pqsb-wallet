@@ -12,6 +12,7 @@ from pqsbw import bip39
 from pqsbw.chain import Bitcoind, ChainError, Esplora, Failover, network_of
 from pqsbw.wallet import Wallet, WalletError
 from qsb2 import p2wsh_tags
+from qsb2.tx import parse_tx
 
 node = Bitcoind(os.environ.get('REGTEST_RPC', 'http://127.0.0.1:18443'),
                 cookie=os.environ.get('REGTEST_COOKIE') or
@@ -53,6 +54,27 @@ def status(w, i):
     return w.vault(i)['status']
 
 
+class Liar:
+    """A chain source that says the coins of one script are worth `times` as much, and sends their funding
+    transactions with that amount written in."""
+    def __init__(self, node, spk, times):
+        self.node, self.spk, self.times = node, spk, times
+
+    def history(self, spks, start=0):
+        h = self.node.history(spks, start)
+        for c in h.get(self.spk, []):
+            c['value'] *= self.times
+        return h
+
+    def tx_hex(self, txid, block=None):
+        tx = parse_tx(bytes.fromhex(self.node.tx_hex(txid, block)))
+        tx.outputs = [(v * self.times if spk == self.spk else v, spk) for v, spk in tx.outputs]
+        return tx.serialize().hex()
+
+    def __getattr__(self, name):
+        return getattr(self.node, name)
+
+
 def main():
     no_cookie()
     tmp = tempfile.mkdtemp(prefix='pqsbw-test-')
@@ -91,7 +113,17 @@ def main():
         refused(lambda: w.plan(0, [(to, None), (faucet('getnewaddress'), None)]), 'only one address')
         refused(lambda: w.plan(0, []), 'no address')
         refused(lambda: w.plan(5, [(to, 1000)]), 'holds nothing')
+        refused(lambda: w.plan(0, [(to, 1000), (a1, 2000)]), 'address 2 is your vault 1, which was used already')
+        assert w.plan(0, [(w.address(7), 1000)])['payments'][0]['amount'] == 1000     # one never used: fine
         print('refusals before signing: ok')
+
+        # a chain source that says a coin is worth ten times more, with the funding transaction rewritten to match: its
+        # txid is not the one it names, so nothing is signed and the vault can still make its one spend
+        wl = Wallet(os.path.join(tmp, 'a'), Liar(node, w.spk(1), 10))
+        assert wl.vault(1)['balance'] == 500_000
+        refused(lambda: wl.spend(1, [(to, 100_000)]), 'not the one it names')
+        assert w.record(1) is None and status(w, 1) == 'protected' and w.issued == 2, (w.record(1), w.issued)
+        print('a chain source that lies about an amount: ok (nothing signed)')
 
         # a spend to two addresses, with change to a new vault
         to2 = faucet('getnewaddress')
@@ -238,6 +270,41 @@ def main():
         finally:
             fake.close()
         print('an Esplora server: ok (the same as the node, and a spend sent through it)')
+
+        # closing waits until the wallet's spends are confirmed; a close cut short leaves a wallet that adopts its
+        # spends again from the chain, as after an import
+        Wallet.create(os.path.join(tmp, 'd'), 'regtest', bip39.new_phrase())
+        wd = Wallet(os.path.join(tmp, 'd'), node)
+        fund(wd.receive()[1], 40_000)
+        mine()
+        rd = wd.spend(0, [(to, 10_000)])
+        refused(wd.forget, 'signed and not sent')
+        wd.broadcast(0)
+        refused(wd.forget, 'not confirmed yet')
+        assert wd.unsettled() == ([], [0])
+        mine()
+        assert wd.unsettled() == ([], [])
+        unlink = os.unlink
+
+        def cut(path, *a, **k):
+            if str(path).endswith('state.json'):
+                raise OSError('cut short')
+            return unlink(path, *a, **k)
+        os.unlink = cut
+        try:
+            wd.forget()
+            raise AssertionError('the close was not cut short')
+        except OSError:
+            pass
+        finally:
+            os.unlink = unlink
+        assert wd.record(0) is None and json.load(open(os.path.join(tmp, 'd', 'state.json'))).get('adopt') is True
+        wd = Wallet(os.path.join(tmp, 'd'), node)
+        assert wd.scan()['vaults'][0]['status'] == 'spent', wd.last['vaults'][0]
+        assert wd.record(0)['txid'] == rd['txid'] and wd.record(0)['recovered_by'] == 'import', wd.record(0)
+        wd.forget()
+        assert sorted(os.listdir(os.path.join(tmp, 'd'))) == ['vaults'] and not os.listdir(os.path.join(tmp, 'd', 'vaults'))
+        print('closing waits for confirmations, and a close cut short adopts again: ok')
 
         # another phrase sees none of it
         Wallet.create(os.path.join(tmp, 'c'), 'regtest', bip39.new_phrase())

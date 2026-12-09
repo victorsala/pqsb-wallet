@@ -74,7 +74,7 @@ s'importa després de marcar una casella que ho diu. Les mateixes 12 paraules do
 
 - Llegeix la cadena del servidor Esplora de Blockstream (`https://blockstream.info/api`), i del de mempool.space
   (`https://mempool.space/api`) quan aquell no respon; o del teu node, i aleshores ningú no veu res.
-- Rebre diu quant costarà gastar aquell vault amb la comissió d'avui. Una despesa fa uns 1.200 vB (més que una de
+- Rebre diu quant costarà gastar aquell vault amb la comissió d'avui. Una despesa fa uns 1.220 vB (més que una de
   normal: la signatura PQSB és llarga), així que rep-hi força més que la comissió, o se'n quedarà la major part.
 - Enviar signa i després mostra la transacció: l'envies des de la pàgina, pel servidor de la cadena, o copies l'hex al
   teu node. Un vault només es signa un cop: tria bé la comissió, perquè després no es pot apujar.
@@ -129,7 +129,8 @@ La configuració (el node, la carpeta de dades, el port, l'idioma...) va per var
 A `$PQSBW_DATA/<xarxa>/` (carpeta 700, fitxers 600): `seed.json` (les paraules, **en clar**), `state.json` (quantes
 adreces s'han donat) i `vaults/N.json` (la despesa signada del vault N, desada abans de mostrar-la). A `$PQSBW_DATA/`
 mateix, `web-url.txt`: l'adreça de la pàgina amb el token. Amb les paraules soles tornen els diners i l'historial; `vaults/*.json` només
-importa per a una despesa signada i encara no emesa.
+importa per a una despesa signada i encara no confirmada. No hi tornis mai una còpia vella d'aquesta carpeta: restaura
+des de les paraules, quan totes les despeses estiguin confirmades. Per això tancar la cartera les espera.
 
 ## Desenvolupament
 

@@ -13,6 +13,7 @@ import fcntl
 import json
 import math
 import os
+import struct
 import tempfile
 import time
 
@@ -26,6 +27,7 @@ from qsb2.tx import Input, Tx, dust, parse_tx, script_of_address
 GAP = 20                    # unused vaults scanned past the last one used or handed out
 CHANGE_VBYTES = 43          # one P2WSH output: 8 bytes of value, 1 of length, 34 of script
 FALLBACK_FEE_RATE = {'regtest': 2.0, 'signet': 1.0}   # sat/vB when a test node has no estimate
+SETTLED = {'mainnet': 6}    # confirmations before a spend counts as done for closing the wallet; 1 on the test networks
 
 
 class WalletError(Exception):
@@ -114,13 +116,41 @@ class Wallet:
         """The 12 words, for the one who asks for them on purpose (the web page shows them only on request)."""
         return _read_json(os.path.join(self.dir, 'seed.json'))['phrase']
 
+    def unsettled(self, s=None):
+        """The vaults whose spend this copy signed but the chain does not hold firmly yet, as two lists of indexes:
+        signed and not on the chain, and on it with fewer confirmations than SETTLED asks. A restore knows only what the
+        chain shows: a spend that dropped out of the mempool would leave its vault looking unspent, to be signed a
+        second time. s: a scan already made."""
+        s = s or self.scan()
+        need = SETTLED.get(self.network, 1)
+        signed, waiting = [], []
+        for v in s['vaults']:
+            rec = v['record']
+            if not rec:
+                continue
+            c = next((c for c in v['coins'] if (c['txid'], c['vout']) == (rec['coin']['txid'], rec['coin']['vout'])), None)
+            if c is None or not c['spent_by']:
+                signed.append(v['index'])
+            elif c['spent_height'] is None or s['tip'] - c['spent_height'] + 1 < need:
+                waiting.append(v['index'])
+        return signed, waiting
+
     def forget(self):
         """Take this wallet off this machine: its spend records, its state and, last, its words. The coins stay on the
-        chain and come back with the words. Refused while a spend is signed and not sent: no restore can know about it,
-        and its vault would be signed a second time, which shows more of its secrets."""
-        left = [v['index'] for v in self.scan()['vaults'] if v['status'] == 'signed']
-        if left:
-            raise WalletError('signed and not sent: vault ' + ', '.join(map(str, left)))
+        chain and come back with the words. Refused while a spend is signed and not sent, or sent and not confirmed
+        (unsettled): no restore could know about it, and its vault would be signed a second time, which shows more of
+        its secrets."""
+        signed, waiting = self.unsettled()
+        if signed:
+            raise WalletError('signed and not sent: vault ' + ', '.join(map(str, signed)))
+        if waiting:
+            need = SETTLED.get(self.network, 1)
+            raise WalletError('sent but not confirmed yet' + (f' ({need} confirmations)' if need > 1 else '') +
+                              ': vault ' + ', '.join(map(str, waiting)))
+        with self._flock(os.path.join(self.dir, 'state.lock'), wait=True):   # a crash from here on leaves a wallet
+            st = self._state()                                                # that adopts the chain's spends again
+            st['adopt'] = True
+            _write_private(os.path.join(self.dir, 'state.json'), json.dumps(st) + '\n')
         vaults = os.path.join(self.dir, 'vaults')
         for name in os.listdir(vaults):
             if name.endswith(('.json', '.lock')):
@@ -416,6 +446,7 @@ class Wallet:
         coin = v['coins'][0]
         if not pays:
             raise WalletError('no address to pay')
+        own = self._own_vaults()
         outs, seen, rest = [], set(), None
         for k, (to, amount) in enumerate(pays, 1):
             to = (to or '').strip()
@@ -425,6 +456,9 @@ class Wallet:
                 raise WalletError(f'address {k}: not an address of {self.network} ({e})') from None
             if spk == self.spk(i):
                 raise WalletError(f'address {k} is this same vault')
+            if spk in own and not self._fresh(own[spk]):
+                raise WalletError(f'address {k} is your vault {own[spk]}, which was used already: a second coin there '
+                                  f'could not be spent. Ask Receive for a new address')
             if spk in seen:
                 raise WalletError(f'address {k} is there twice')
             seen.add(spk)
@@ -457,6 +491,20 @@ class Wallet:
                     amount=sum(o[2] for o in outs), fee=fee, fee_rate=rate, change=change,
                     most_vsize=size + (CHANGE_VBYTES if change else 0))
 
+    def _own_vaults(self):
+        """{script: index} of the vaults this wallet knows: as far as its last scan read, or GAP past what it handed
+        out and signed."""
+        records = self._records()
+        n = max(self.last['scanned'] if self.last else 0, self.issued + GAP, max(records, default=-1) + 1 + GAP)
+        return {self.spk(j): j for j in range(n)}
+
+    def _fresh(self, j):
+        """Vault j can take a payment: never signed, not the change of a spend, and nothing ever paid to it."""
+        records = self._records()
+        if j in records or any(r and r.get('change_vault') == j for r in records.values()):
+            return False
+        return not self._history(j)
+
     def spend(self, i, pays, fee_rate=None, log=None):
         """Sign the one spend of vault i (pays as in plan), the change to a new vault. The spend is written to
         vaults/<i>.json before it is returned; it is not broadcast."""
@@ -465,8 +513,14 @@ class Wallet:
             p = self.plan(i, pays, fee_rate)                # again under the lock: nothing signed it meanwhile
             coin = p['coin']
             funding = self.node.tx_hex(coin['txid'], coin.get('block'))
-            if parse_tx(bytes.fromhex(funding)).outputs[coin['vout']] != (coin['value'], self.spk(i)):
-                raise WalletError('the node gives a funding transaction that does not pay this vault')
+            try:
+                ftx = parse_tx(bytes.fromhex(funding))
+            except (ValueError, IndexError, struct.error):
+                raise WalletError('the chain source gives a funding transaction that cannot be read: nothing was signed') from None
+            if ftx.txid() != coin['txid']:      # the source names one transaction and sends another: its amount is no proof
+                raise WalletError('the chain source gives a funding transaction that is not the one it names: nothing was signed')
+            if coin['vout'] >= len(ftx.outputs) or ftx.outputs[coin['vout']] != (coin['value'], self.spk(i)):
+                raise WalletError('the chain source gives a funding transaction that does not pay this vault: nothing was signed')
             change_vault = self.receive(new=True)[0] if p['change'] else None
             tx = Tx(2, 0)
             tx.inputs.append(Input(coin['txid'], coin['vout']))
