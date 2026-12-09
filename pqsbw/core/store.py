@@ -1,31 +1,26 @@
-"""Where a wallet lives. FileStore is one folder, in the format tests/test_format.py fixes: a folder written by an
-earlier version (tests/wallet_format/<version>) is read, and written back the same, byte for byte.
+"""Where a wallet lives: in memory, and nowhere else. MemoryStore holds what it knows while it is open (how many
+addresses it handed out, the spends it signed) and goes with it: nothing of a wallet is written to any disk. The 12
+words, the vaults, the balances and the spends all come back from the words and the chain, each time it opens.
 
-Files, in the folder (700), every one written 600:
-    wallet.json      the network, the first block to read, and a check of the 12 words (a hash, not the words)
-    seed.json        up to 0.8.9 only: the 12 words, in clear. Erased once they are typed right (pqsbw/wallet.py),
-                     from this disk: a backup of the folder still holds them
-    state.json       how many addresses have been handed out ('issued'); nothing secret
-    state.lock       held while state.json changes
-    vaults/<i>.json  the spend of vault i, written before it is shown: a vault is signed once, ever
-    vaults/<i>.lock  held while vault i signs
-    vaults/<i>.jobs/ the solver's job files while vault i signs (they hold its secrets): removed after, and on opening.
-                     With `jobs` (FileStore), in a folder of this wallet's own there instead: one in memory, say
+What does touch a folder: the solver's job files, which hold a vault's secrets while it signs (JobFolder: a folder of
+their own for each signing, in `jobs`, removed after; one in memory, a tmpfs, is best), and write_private, for the
+files of the server that are not a wallet (the page's address, the chain server picked in Preferences).
 
-The 12 words are not kept: whoever uses the wallet types them. The vaults come back from them, and their coins from
-the chain.
+Up to 0.9.2 a wallet lived in a folder (wallet.json, state.json, vaults/<i>.json and, up to 0.8.9, seed.json with the
+words). This version reads none of them: once their spends are confirmed they can go (seed.json holds the words).
 """
 import contextlib
 import fcntl
-import hashlib
 import json
 import os
 import stat
 import tempfile
+import threading
+import time
 
 from .errors import WalletError
 
-WALLET, SEED, STATE = 'wallet.json', 'seed.json', 'state.json'
+OLD_FILES = ('wallet.json', 'seed.json', 'state.json', 'vaults')   # a wallet folder of 0.9.2 or before
 
 
 def write_private(path, text, new=False):
@@ -84,161 +79,147 @@ def lock_file(path, wait=False):
         os.close(fd)
 
 
-class FileStore:
-    def __init__(self, folder, jobs=None):
-        """jobs: a folder for the solver's job files, which hold a vault's secrets while it signs: one in memory (a
-        tmpfs), so that they never touch a disk. This wallet gets a folder of its own in it. None: the vaults folder."""
-        self.path = folder
-        self._jobs_root = jobs
-        self._jobs = jobs and os.path.join(jobs, '%s-%s' % (os.path.basename(os.path.abspath(folder)),
-                                           hashlib.sha256(os.path.realpath(folder).encode()).hexdigest()[:12]))
+def old_wallet(folder):
+    """The files of a wallet folder of 0.9.2 or before in folder, which this version no longer reads: [names]."""
+    return [n for n in OLD_FILES if os.path.lexists(os.path.join(folder, n))]
 
-    def _p(self, *parts):
-        return os.path.join(self.path, *parts)
 
-    # ------------------------------------------------------------ the wallet
-    def exists(self):
-        return os.path.exists(self._p(WALLET)) or os.path.exists(self._p(SEED))
-
-    def public(self):
-        """What wallet.json holds (scheme, network, birth, created, check), or None."""
-        return read_json(self._p(WALLET))
-
-    def seed(self):
-        """What the seed.json of 0.8.9 or before holds (scheme, network, phrase, birth, created), or None."""
-        return read_json(self._p(SEED))
-
-    def create(self, public, state):
-        """A new wallet: the folder (700) and its vaults folder, wallet.json (never over another wallet) and the first
-        state. Refused over the spends of another wallet."""
-        os.makedirs(self._p('vaults'), mode=0o700, exist_ok=True)
-        os.chmod(self.path, 0o700)
-        if any(n.endswith('.json') for n in os.listdir(self._p('vaults'))):
-            raise WalletError(f'{self.path}/vaults holds the spends of another wallet')
-        if os.path.lexists(self._p(SEED)):
-            raise WalletError(f'{self._p(SEED)} is already there')
-        write_private(self._p(WALLET), json.dumps(public, indent=1) + '\n', new=True)
-        write_private(self._p(STATE), json.dumps(state) + '\n')
-
-    def migrate(self, public):
-        """From 0.8.9 or before: wallet.json in the place of seed.json, which is then erased (the words leave this
-        disk). A crash between the two leaves both, and the next opening erases seed.json. A wallet.json there already
-        (that crash, or another process migrating at the same moment) is kept, if it is of these words."""
-        try:
-            write_private(self._p(WALLET), json.dumps(public, indent=1) + '\n', new=True)
-        except WalletError:
-            if (self.public() or {}).get('check') != public['check']:
-                raise
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(self._p(SEED))
-        fsync_dir(self.path)
+class MemoryStore:
+    """What an open wallet knows that the chain does not say: how many addresses it handed out ('issued'), whether
+    its first scan is still to take the chain's spends as its own ('adopt'), and the spends it signed, each written
+    here before it is shown. In memory: it all goes with the wallet."""
+    def __init__(self):
+        self._state = dict(issued=0, adopt=True)    # every wallet opens as a restore: its past is on the chain
+        self._records = {}
+        self._mutex = threading.Lock()
+        self._signing = set()
 
     # ------------------------------------------------------------ the state
     def state(self):
-        return read_json(self._p(STATE), dict(issued=0))
+        with self._mutex:
+            return dict(self._state)
 
     def update_state(self, change):
-        """change(state) under the state's lock; state.json is written again if it changed. Returns what change
-        returns."""
-        with lock_file(self._p('state.lock'), wait=True):
-            st = self.state()
-            was = dict(st)
+        """change(state), all at once for every thread. Returns what change returns."""
+        with self._mutex:
+            st = dict(self._state)
             out = change(st)
-            if st != was:
-                write_private(self._p(STATE), json.dumps(st) + '\n')
+            self._state = st
             return out
 
     # ------------------------------------------------------------ the spends
-    def _record_path(self, i):
-        return self._p('vaults', f'{i}.json')
-
     def record(self, i):
-        """The spend of vault i, or None. One that cannot be read stops everything: guessing could sign it twice."""
-        try:
-            return read_json(self._record_path(i))
-        except ValueError:                  # written all at once, so only a failing disk does this
-            raise WalletError(f'{self._record_path(i)} cannot be read (a damaged disk?): the whole wallet stops here, so '
-                              f'that vault {i} is never signed a second time. Fix the disk; or, once every spend of this '
-                              f'wallet is confirmed, import the words into a new folder') from None
+        """The spend of vault i, or None."""
+        with self._mutex:
+            r = self._records.get(i)
+            return json.loads(json.dumps(r)) if r else None
 
     def records(self):
-        out = {}
-        for name in os.listdir(self._p('vaults')):
-            if name.endswith('.json') and name[:-5].isdigit():
-                out[int(name[:-5])] = self.record(int(name[:-5]))
-        return out
+        with self._mutex:
+            return {i: json.loads(json.dumps(r)) for i, r in self._records.items()}
 
     def add_record(self, i, rec):
-        """Write the spend of vault i, once: WalletError if there is one already, even one another process wrote a
-        moment ago (write_private). A vault is signed once, ever: its record is on the disk before anyone sees the
-        spend."""
-        write_private(self._record_path(i), json.dumps(rec, indent=1) + '\n', new=True)
+        """Write the spend of vault i, once: WalletError if there is one already. A vault is signed once: its record is
+        here before anyone sees the spend."""
+        with self._mutex:
+            if i in self._records:
+                raise WalletError(f'vault {i} has a signed spend already')
+            self._records[i] = json.loads(json.dumps(rec))
 
     def update_record(self, i, rec):
         """Write again the spend of vault i, the same spend (it was sent, say)."""
-        write_private(self._record_path(i), json.dumps(rec, indent=1) + '\n')
+        with self._mutex:
+            self._records[i] = json.loads(json.dumps(rec))
 
     # ------------------------------------------------------------ signing
+    @contextlib.contextmanager
     def vault_lock(self, i):
-        """Held while vault i signs; WalletError if another signing holds it."""
-        return lock_file(self._p('vaults', f'{i}.lock'))
-
-    def jobs(self, i):
-        """Where PQSB's solver keeps the job files of vault i while it signs (it adds .jobs): in this wallet's folder of
-        `jobs`, made if need be, or else in its vaults folder."""
-        if not self._jobs:
-            return self._p('vaults', str(i))
-        if not os.path.isdir(self._jobs_root):
-            raise WalletError(f"{self._jobs_root}, the folder for the solver's job files (jobs), is not there: "
-                              "nothing was signed")
+        """Held while vault i signs; WalletError if another signing of this wallet holds it."""
+        with self._mutex:
+            if i in self._signing:
+                raise WalletError('busy: another signing of this wallet holds that vault')
+            self._signing.add(i)
         try:
-            os.mkdir(self._jobs, 0o700)
-        except FileExistsError:
-            pass
-        except OSError as e:
-            raise WalletError(f"{self._jobs}, for the solver's job files, could not be made ({e.strerror}): nothing "
-                              "was signed") from None
-        st = os.lstat(self._jobs)           # not a link, nor a folder another user made or can read: they hold secrets
+            yield
+        finally:
+            with self._mutex:
+                self._signing.discard(i)
+
+
+class JobFolder:
+    """Where PQSB's solver writes its job files while a vault signs: they hold the vault's secrets. Each signing gets a
+    folder of its own, sign-<random>, in `root`, holding the lock of a file in it while it signs, and removed after.
+    clean() removes those whose lock is free: a signing that died left them. root: a folder of this user's alone,
+    best in memory (a tmpfs), which is then not made here: if it is not there, nothing is signed. made: a folder on
+    the disk that is made if need be (the default, in the data folder)."""
+    STALE = 60                  # seconds a folder without its lock file is left alone: its signing may be starting
+
+    def __init__(self, root, made=False):
+        self.root, self.made = root, made
+        self._ours = set()                  # the folders of this process's signings now
+
+    def _checked(self):
+        if self.made:
+            os.makedirs(self.root, mode=0o700, exist_ok=True)
+        try:
+            st = os.lstat(self.root)        # not a link, nor a folder another user made or can read: they hold secrets
+        except FileNotFoundError:
+            raise WalletError(f"{self.root}, the folder for the solver's job files (jobs), is not there: nothing was "
+                              "signed") from None
         if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
-            raise WalletError(f"{self._jobs} is not a folder of this user's alone: the solver's job files, which hold "
+            raise WalletError(f"{self.root} is not a folder of this user's alone: the solver's job files, which hold "
                               "a vault's secrets, do not go there. Nothing was signed")
-        return os.path.join(self._jobs, str(i))
+        return self.root
 
-    def clean_jobs(self, ours=()):
-        """Remove the solver's job files that a signing left behind when its process died: they hold the secrets of
-        their vault. Only those of vaults no one is signing now (their lock is free), and those of `ours`, the vaults
-        this process signs and is stopping. Another process's signing keeps its files. In the vaults folder and in
-        this wallet's folder of `jobs` both: a process without `jobs` may have signed there."""
-        for root in dict.fromkeys(filter(None, (self._p('vaults'), self._jobs))):
-            try:
-                names = os.listdir(root)
-            except OSError:                 # not there (yet), or not this user's (jobs refuses to sign then)
+    @contextlib.contextmanager
+    def signing(self, i):
+        """A folder for one signing of vault i, held while it runs and removed after: yields the path to give the
+        solver (it adds .jobs). WalletError, before anything is signed, if the root is not right."""
+        d = tempfile.mkdtemp(prefix='sign-', dir=self._checked())
+        self._ours.add(d)
+        try:
+            with lock_file(os.path.join(d, 'lock')):
+                yield os.path.join(d, str(i))
+        finally:
+            self._remove(d)
+            self._ours.discard(d)
+
+    @staticmethod
+    def _remove(d):
+        for top, dirs, names in os.walk(d, topdown=False):
+            for n in names:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(os.path.join(top, n))
+            for n in dirs:
+                with contextlib.suppress(OSError):
+                    os.rmdir(os.path.join(top, n))
+        with contextlib.suppress(OSError):
+            os.rmdir(d)
+
+    def stop(self):
+        """Remove the job files of this process's signings: it is stopping (web.stop_signing)."""
+        for d in list(self._ours):
+            self._remove(d)
+
+    def clean(self):
+        """Remove the job files that signings left when their process died. Another process's signing, or this one's,
+        holds its lock, and keeps its files."""
+        try:
+            names = os.listdir(self.root)
+        except OSError:                     # not there (yet), or not this user's (signing refuses then)
+            return
+        for name in names:
+            d = os.path.join(self.root, name)
+            if not name.startswith('sign-') or not os.path.isdir(d) or os.path.islink(d):
                 continue
-            for name in names:
-                d = os.path.join(root, name)
-                if not name.endswith('.jobs') or not name[:-5].isdigit() or not os.path.isdir(d):
-                    continue
-                try:
-                    with contextlib.nullcontext() if int(name[:-5]) in ours else self.vault_lock(int(name[:-5])):
-                        for f in os.scandir(d):
-                            if f.name.endswith('.qsbjob') and f.is_file(follow_symlinks=False):
-                                with contextlib.suppress(FileNotFoundError):
-                                    os.unlink(f.path)
-                        with contextlib.suppress(OSError):
-                            os.rmdir(d)
-                except WalletError:         # being signed now
-                    pass
-
-    # ------------------------------------------------------------ the end
-    def wipe(self):
-        """Every file of the wallet: the spends, then wallet.json, then state.json. A crash before wallet.json goes
-        leaves a wallet that opens with its words, and whose state (Wallet.forget marks it) adopts the chain's spends
-        again; one after leaves a state.json alone, which no wallet reads and the next one writes over."""
-        vaults = self._p('vaults')
-        for name in os.listdir(vaults):
-            if name.endswith(('.json', '.lock')):
-                os.unlink(os.path.join(vaults, name))
-        for name in ('state.lock', SEED, WALLET, STATE):
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(self._p(name))
-        fsync_dir(self.path)
+            lock = os.path.join(d, 'lock')
+            if not os.path.exists(lock):
+                with contextlib.suppress(OSError):
+                    if time.time() - os.lstat(d).st_mtime > self.STALE:
+                        self._remove(d)
+                continue
+            try:
+                with lock_file(lock):
+                    self._remove(d)
+            except (WalletError, OSError):  # being signed now
+                pass

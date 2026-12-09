@@ -29,10 +29,10 @@ A wallet on signet.
 ## What it does
 
 - **Familiar 12-word backup.** One standard BIP39 phrase deterministically generates thousands of post-quantum vaults through a frozen, test-vectored derivation (`pqsb-wallet/v1`, see [docs/DERIVATION.md](docs/DERIVATION.md)). The derivation is this project's own: other wallets will not find these vaults.
-- **The words stay with you.** They are not stored: you type them to open the wallet, in each browser on its own, and three of them to sign a spend or change the chain server. The page stops using them after 30 minutes unused or 8 hours in all, on Lock or log out, and after five wrong tries of the three words.
-- **Restore from the words, nothing to download.** Balances, history and past spends are rebuilt from the chain, through an Esplora server (by default mempool.space on signet, Blockstream on mainnet) or your own Bitcoin Core node. Your 12 words are all you need.
-- **One spend per vault, enforced.** A PQSB vault can be signed only once: a second signature would reveal more of its secrets. A spend pays your recipients and sends the change to a fresh vault. The wallet records every spend before showing it, and refuses to sign any vault twice.
-- **Verified before broadcast.** Every transaction is checked against PQSB's script model, Bitcoin Core's consensus library and the P2WSH relay rules before the wallet even saves it. Before signing, every chain server it uses must agree that the coin is there, confirmed and unspent.
+- **No wallet on the server.** Nothing of a wallet is stored anywhere. You type the 12 words to open it, any 12 words, and three of them to sign a spend. One wallet at a time: it lives in memory while your browser uses it, and is forgotten when you close it (or pick another network), after 30 minutes unused or 8 hours in all, and after five wrong tries of the three words. Nobody can lock you out: there is no place to take.
+- **Rebuilt from the words, nothing to download.** Balances, history and past spends are read from the chain each time it opens, through an Esplora server (by default mempool.space on signet, Blockstream on mainnet) or your own Bitcoin Core node. Your 12 words are all you need.
+- **One spend per vault, enforced.** A PQSB vault can be signed only once: a second signature would reveal more of its secrets. A spend pays your recipients and sends the change to a fresh vault. While the wallet is open it keeps every spend before showing it, and refuses to sign any vault twice; a vault spent on the chain is never signed again. A spend signed and never sent is forgotten with the wallet: if it never reaches the chain, the vault is signed again.
+- **Verified before broadcast.** Every transaction is checked against PQSB's script model, Bitcoin Core's consensus library and the P2WSH relay rules before the wallet even keeps it. Before signing, every chain server it uses must agree that the coin is there, confirmed and unspent.
 - **Zero-JavaScript web UI & CLI.** Balances, receive with a QR code, send, every vault in detail, and a daily history with filters and the running balance. Switch networks (`regtest`, `signet`, `mainnet`), languages (English, Catalan), units (`sats`, `BTC`) and the chain server—or run everything from the command line.
 - **No lock-in.** Export any vault with `lock-json` and take it over with PQSB's own tools.
 
@@ -51,9 +51,10 @@ docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint url
 ```
 
 The last command prints the page's address, `http://pqsbw.localhost:8771/?t=…`: open it in a browser on the same
-machine. Its token works once: it opens a session in that browser, and the file then holds a new address, so run the
-command again for another browser or after logging out. A session ends after 12 hours unused, on logging out, or when
-the page restarts. The page listens on `127.0.0.1:8771` only, under a name of its own so that its cookie does not go to
+machine. Its token works once: it opens a session in that browser and forgets everything before (any other browser that
+was in is out, with the wallet it had open: one is in at a time), and the file then holds a new address, so run the
+command again to come in again. A session ends after 12 hours unused or when the page restarts; closing the wallet
+keeps it, and coming back takes only the 12 words. The page listens on `127.0.0.1:8771` only, under a name of its own so that its cookie does not go to
 the other services you open as 127.0.0.1 or localhost. Firefox and Chrome know `pqsbw.localhost`; Safari only from macOS 26 (on an older
 macOS, add the line `127.0.0.1 pqsbw.localhost` to `/etc/hosts`).
 
@@ -71,15 +72,15 @@ against its published hashes. It does not carry the PQSB files whose licence exc
 ## Mainnet
 
 Mainnet is real bitcoin. Add it to the networks the page offers (`PQSBW_NETWORKS=signet,mainnet`); its pages carry a
-band that says the wallet is not audited, and a mainnet wallet is made or imported only after ticking a box that says
+band that says the wallet is not audited, and a mainnet wallet is made or opened only after ticking a box that says
 so. The same 12 words give other vaults on each network.
 
 - It reads the chain from Blockstream's Esplora server (`https://blockstream.info/api`), and from mempool.space's
   (`https://mempool.space/api`) when that one does not answer; or from your own node, which shows nothing to anyone.
 - Receive says what spending that vault will cost at today's fee rate. A spend is about 1,220 vB (more than an ordinary
   one: the PQSB signature is long), so receive well above its fee, or it takes most of the coin.
-- "Sign and send" signs the summary you checked and sends it at once, through the chain server. "Only sign" keeps it,
-  to send later from the page or by copying its hex to your own node. A vault is signed once, so pick the fee rate with care: it cannot be raised later. A fee above a quarter of
+- "Sign and send" signs the summary you checked and sends it at once, through the chain server. "Only sign" keeps it
+  while the wallet is open, to send later from the page or by copying its hex to your own node. A vault is signed once, so pick the fee rate with care: it cannot be raised later. A fee above a quarter of
   what leaves the wallet, ten times the server's estimate or 100 sat/vB takes a tick in a box first. Change goes to
   the fee only when it could never pay for its own spend, not even at 1 sat/vB (about 1,200 sats); more goes to a
   new vault, which can wait for lower fees.
@@ -127,12 +128,12 @@ names), else a default. The full list is at the top of [pqsbw/config.py](pqsbw/c
 | variable | default | |
 |---|---|---|
 | `PQSBW_NETWORK` | `regtest` | `regtest`, `signet` or `mainnet`: the network of the commands, and the one the page opens on |
-| `PQSBW_NETWORKS` | the one of `PQSBW_NETWORK` | the networks the page offers, comma separated, each with its own wallet |
+| `PQSBW_NETWORKS` | the one of `PQSBW_NETWORK` | the networks the page offers, comma separated |
 | `PQSBW_CHAIN` | `esplora` on signet and mainnet, `bitcoind` on regtest | where it reads the chain |
 | `PQSBW_ESPLORA` | `https://mempool.space/signet/api` on signet, `https://blockstream.info/api` on mainnet | the Esplora server |
 | `PQSBW_ESPLORA_MINE` | `false` | `true` for an Esplora server of your own, believed alone; otherwise the default servers are asked too before signing |
-| `PQSBW_DATA` | `~/.local/share/pqsbw` | each network's wallet in a folder of its name |
-| `PQSBW_JOBS` | none: in the wallet's folder | a folder in memory (a tmpfs, such as one under `/run`) for the solver's job files, which hold a vault's secrets while it signs, so that they never touch a disk |
+| `PQSBW_DATA` | `~/.local/share/pqsbw` | a folder for each network, of its name: no wallet in it (see [What it keeps on disk](#what-it-keeps-on-disk)) |
+| `PQSBW_JOBS` | none: `jobs/` in the network's folder | a folder in memory (a tmpfs, such as one under `/run`) for the solver's job files, which hold a vault's secrets while it signs, so that they never touch a disk |
 | `PQSBW_RPC`, `PQSBW_COOKIE` | `127.0.0.1` on the network's port; `~/<network>/<network>/.cookie`, else `~/.bitcoin/<network>/.cookie` | your node, for `bitcoind`; or `PQSBW_RPC_USER` and `PQSBW_RPC_PASSWORD` |
 | `PQSBW_PORT` | 8770 regtest, 8771 signet, 8772 mainnet (the network the page opens on) | the page's port |
 | `PQSBW_LISTEN` | `127.0.0.1` | the address the page listens on |
@@ -142,7 +143,8 @@ names), else a default. The full list is at the top of [pqsbw/config.py](pqsbw/c
 | `PQSB_APP` | `~/src/PQSB/pqai-btc-everything/implementation-app` | Espresso's code |
 
 The environment applies to every network the page offers; settings for one network go in its table of the file.
-What Preferences picks for a network is kept in its wallet folder (`config.json`) and wins over all of these.
+The chain server Preferences picks for a network is kept in its folder (`config.json`) and wins over all of these.
+It is the server's, for every wallet of that network: whoever has a session on the page can change it.
 
 The page has no TLS: keep it on localhost or behind a tunnel, never open on a network.
 
@@ -152,14 +154,12 @@ The page has no TLS: keep it on localhost or behind a tunnel, never open on a ne
 
 | command | what it does |
 |---|---|
-| `init` / `init --restore` | new words, or yours, read without echo |
-| (every command that needs a vault) | asks for the 12 words, without echo, or reads them as a line from a pipe; `hex` and `broadcast` do not need them |
+| `new` | new 12 words, and the block their wallet starts at; nothing is kept |
+| (every command that needs a vault) | asks for the 12 words, without echo, or reads them as a line from a pipe, and reads the wallet from the chain; `--birth BLOCK` (the one `new` gave) reads it faster |
 | `scan [--deep]` | every vault, its status and the totals; `--deep` looks 100 vaults past the last one used |
-| `receive [--new]` | an address to be paid at |
+| `receive [--count N]` | an address to be paid at: the first vault that never got anything; N of them, each a new one |
 | `show N` | the movements of vault N |
-| `send N ADDRESS SATS [ADDRESS SATS ...]` | sign the one spend of vault N (it asks first, twice for a high fee, or `--high-fee-ok`); `all` for SATS takes what is left |
-| `hex N` | the signed spend as hex, to send from your own node |
-| `broadcast N` | send it |
+| `send N ADDRESS SATS [ADDRESS SATS ...]` | sign the one spend of vault N and send it (it asks first, twice for a high fee, or `--high-fee-ok`); `all` for SATS takes what is left; `--no-send` prints its hex instead, to send from your own node |
 | `lock-json N FILE` | the vault as PQSB's `lock.json` (mode 600, never printed) |
 | `serve` | the web page |
 | `dev fund\|mine\|address` | regtest helpers |
@@ -179,22 +179,20 @@ history: `read -rs W; printf '%s\n' "$W" | python3 -m pqsbw receive; unset W`.
 | Spent | its spend is confirmed |
 | Paid twice | more than one payment: this version does not spend it |
 | Exposed | paid after its spend was signed: its openings are already public |
-| Spent elsewhere | spent, after the words were imported, by a transaction this copy did not sign: another copy of the wallet, or someone else who has the words |
+| Spent elsewhere | spent, after the wallet opened, by a transaction this copy did not sign: another copy of the wallet, or someone else who has the words |
 | ALERT | spent by a transaction other than the one this wallet signed |
 
 ## What it keeps on disk
 
-In `$PQSBW_DATA/<network>/` (mode 700, every file 600): `wallet.json` (the network, the first block to read and a
-check of the words: a hash, not the words), `state.json` (how many addresses were given) and `vaults/N.json` (the
-signed spend of vault N, written before it is shown). While a vault signs, the solver's job files, which hold its
-secrets, are in `vaults/N.jobs/`, or in `PQSBW_JOBS` if set, and go after. The words themselves are kept nowhere: they
-are typed to open the wallet. A folder of 0.8.9 or before has `seed.json`, the words in clear, instead of `wallet.json`: the first time its
-words are typed right, `wallet.json` takes its place and `seed.json` is erased from the disk (the page shows them once
-more before, if you ask; type them from your paper, which proves it right). A backup or snapshot of the folder made
-before still holds them. In `$PQSBW_DATA/`
-itself, `web-url.txt`: the page's next address with its token (each one works once). With the words alone the coins and the history come back; `vaults/*.json` only
-matters for a spend signed and not yet confirmed. Never put back an old copy of this folder: restore from the words,
-once every spend is confirmed. That is also why closing the wallet waits for them.
+No wallet: not the words, not a check of them, not its addresses or its spends. In `$PQSBW_DATA/` (mode 700, every
+file 600), `web-url.txt`: the page's next address with its token (each one works once). In `$PQSBW_DATA/<network>/`,
+`config.json` if Preferences picked a chain server for that network. While a vault signs, the solver's job files,
+which hold its secrets, are in `jobs/sign-*/` there, or in `PQSBW_JOBS` if set, and go after.
+
+Up to 0.9.2 each network's folder held its wallet: `wallet.json`, `state.json`, `vaults/`, and up to 0.8.9
+`seed.json` with the words in clear. This version reads none of them, and the page says so when it starts. Once every
+spend of that wallet is confirmed they can go; erase `seed.json` in any case (a backup or snapshot of the folder still
+holds it).
 
 ## Limits
 
@@ -202,12 +200,14 @@ once every spend is confirmed. That is also why closing the wallet waits for the
   spending vaults that were paid twice.
 - One coin per vault, and one spend per vault: PQSB's design, not a shortcut.
 - A fee of at least 1 sat/vB: a vault cannot be signed again with a higher fee.
-- No new address while the last 19 given are unpaid: a wallet restored from its words looks 20 vaults past the last
-  one used (100 at its first read, and on Vaults with "Look 100 vaults further").
+- No new address while the last 19 given are unpaid: an open wallet looks 20 vaults past the last one used (100 when
+  it opens, and on Vaults with "Look 100 vaults further").
+- A spend signed and not confirmed is known only to the wallet open now. Close it before the spend reaches the chain,
+  or let it drop out of the mempool, and the vault looks unspent: signing it again shows a second signature.
 - Signing needs every server it asks to answer: with an Esplora source, two at least, unless you mark it as your own
   in Preferences. When one is down, wait, or read the chain from your own node.
 - The derivation is this project's own. Other wallets do not see these vaults.
-- The words stay in the memory of the page's process until it restarts, even after Lock: Python cannot overwrite what
+- The words stay in the memory of the page's process until it restarts, even after Close: Python cannot overwrite what
   it frees. Whoever is root on the server, or can read that process, can find them. Restart the page after using the
   wallet if that matters to you.
 

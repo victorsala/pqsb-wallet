@@ -12,7 +12,7 @@ Com que fa servir SegWit PQSB (`p2wsh-tags`, nivell 80), les seves despeses cabe
 
 [English](README.md)
 
-> **Experimental i sense auditar. Posa-hi només el que et puguis permetre perdre.** Ningú no ha revisat aquest codi, ni el disseny i el codi de PQSB en què es basa. Les 12 paraules no es guarden: les escrius per obrir la cartera, i la pàgina les té a la memòria mentre és oberta, així que la màquina on corre i el navegador on les escrius han de ser de confiança. Mainnet hi és perquè puguis provar-la amb bitcoin de veritat (només quantitats petites). Prova-la abans a signet, on les monedes són gratis.
+> **Experimental i sense auditar. Posa-hi només el que et puguis permetre perdre.** Ningú no ha revisat aquest codi, ni el disseny i el codi de PQSB en què es basa. El servidor no guarda cap cartera: escrius les 12 paraules per obrir-la, i la pàgina la té a la memòria mentre és oberta, així que la màquina on corre i el navegador on les escrius han de ser de confiança. Mainnet hi és perquè puguis provar-la amb bitcoin de veritat (només quantitats petites). Prova-la abans a signet, on les monedes són gratis.
 
 ## Captures
 
@@ -30,10 +30,10 @@ Una cartera a signet.
 
 - **La còpia de sempre: 12 paraules.** Una frase BIP39 estàndard genera, de manera determinista, milers de vaults postquàntics amb una derivació congelada i amb vectors de prova (`pqsb-wallet/v1`, vegeu
   [docs/DERIVATION.md](docs/DERIVATION.md)). La derivació és pròpia d'aquest projecte: altres carteres no trobaran aquests vaults.
-- **Les paraules es queden amb tu.** No es guarden: les escrius per obrir la cartera, a cada navegador pel seu compte, i tres d'elles per signar una despesa o canviar el servidor de la cadena. La pàgina les deixa de fer servir després de 30 minuts sense fer-la servir o de 8 hores en total, quan la bloqueges o tanques la sessió, i després de cinc errors seguits de les tres paraules.
-- **Es restaura amb les paraules, sense descarregar res.** Els saldos, l'historial i les despeses es reconstrueixen de la cadena, a través d'un servidor Esplora (per defecte, mempool.space a signet i Blockstream a mainnet) o del teu node Bitcoin Core. Amb les 12 paraules n'hi ha prou.
-- **Una despesa per vault, sense excepcions.** Un vault PQSB només es pot signar un cop: una segona signatura en revelaria més secrets. Una despesa paga els destinataris i envia el canvi a un vault nou. La cartera desa cada despesa abans de mostrar-la, i no signa mai un vault dos cops.
-- **Comprovada abans d'emetre-la.** Cada transacció passa pel model de l'script de PQSB, per la biblioteca de consens de Bitcoin Core i per les regles de retransmissió de P2WSH abans que la cartera la desi. Abans de signar, tots els servidors de la cadena que fa servir han d'estar d'acord que la moneda hi és, confirmada i sense gastar.
+- **Cap cartera al servidor.** No es guarda res de cap cartera enlloc. Escrius les 12 paraules per obrir-la, siguin quines siguin, i tres d'elles per signar una despesa. Una sola cartera alhora: viu a la memòria mentre el teu navegador la fa servir, i s'oblida quan la tanques (o canvies de xarxa), després de 30 minuts sense fer-la servir o de 8 hores en total, i després de cinc errors seguits de les tres paraules. Ningú no et pot deixar fora: no hi ha cap lloc per ocupar.
+- **Es reconstrueix amb les paraules, sense descarregar res.** Els saldos, l'historial i les despeses es llegeixen de la cadena cada cop que s'obre, a través d'un servidor Esplora (per defecte, mempool.space a signet i Blockstream a mainnet) o del teu node Bitcoin Core. Amb les 12 paraules n'hi ha prou.
+- **Una despesa per vault, sense excepcions.** Un vault PQSB només es pot signar un cop: una segona signatura en revelaria més secrets. Una despesa paga els destinataris i envia el canvi a un vault nou. Mentre la cartera és oberta, guarda cada despesa abans de mostrar-la i no signa mai un vault dos cops; un vault gastat a la cadena no es torna a signar mai. Una despesa signada i mai enviada s'oblida amb la cartera: si no arriba mai a la cadena, el vault es torna a signar.
+- **Comprovada abans d'emetre-la.** Cada transacció passa pel model de l'script de PQSB, per la biblioteca de consens de Bitcoin Core i per les regles de retransmissió de P2WSH abans que la cartera se la guardi. Abans de signar, tots els servidors de la cadena que fa servir han d'estar d'acord que la moneda hi és, confirmada i sense gastar.
 - **Web sense JavaScript i línia d'ordres.** Saldos, rebre amb codi QR, enviar, cada vault en detall i un historial per dies amb filtres i el saldo després de cada moviment. Es pot canviar la xarxa (`regtest`, `signet`, `mainnet`), l'idioma (català, anglès), la unitat (`sats`, `BTC`) i el servidor de la cadena, o fer-ho tot des de la línia d'ordres.
 - **Sense dependre'n.** Exporta qualsevol vault amb `lock-json` i gestiona'l amb les eines de PQSB.
 
@@ -53,9 +53,10 @@ docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint url
 ```
 
 L'última ordre escriu l'adreça de la pàgina, `http://pqsbw.localhost:8771/?t=…`: obre-la amb un navegador del mateix
-ordinador. El seu token serveix un sol cop: obre una sessió en aquell navegador, i després el fitxer té una adreça
-nova, així que torna a fer l'ordre per a un altre navegador o després de tancar la sessió. Una sessió s'acaba després
-de 12 hores sense fer-la servir, en tancar-la o quan la pàgina es reinicia. La pàgina només escolta a
+ordinador. El seu token serveix un sol cop: obre una sessió en aquell navegador i ho oblida tot (qualsevol altre navegador que
+hi fos en queda fora, amb la cartera que tingués oberta: només n'hi ha un dins alhora), i després el fitxer té una
+adreça nova, així que torna a fer l'ordre per tornar a entrar. Una sessió s'acaba després de 12 hores sense fer-la servir
+o quan la pàgina es reinicia; tancar la cartera no la tanca, i tornar-hi només demana les 12 paraules. La pàgina només escolta a
 `127.0.0.1:8771`, amb un nom propi perquè la seva galeta no vagi als altres serveis que obres com a 127.0.0.1 o
 localhost. Firefox i Chrome
 coneixen `pqsbw.localhost`; Safari només des de macOS 26 (en un macOS més antic, afegeix la línia
@@ -77,19 +78,21 @@ comprovat amb els hashos publicats. No porta els fitxers de PQSB que la seva lli
 
 Mainnet és bitcoin de veritat. Afegeix-la a les xarxes que ofereix la pàgina (`PQSBW_NETWORKS=signet,mainnet`): les
 seves pàgines porten una franja que diu que la cartera no està auditada, i una cartera de mainnet només es crea o
-s'importa després de marcar una casella que ho diu. Les mateixes 12 paraules donen vaults diferents a cada xarxa.
+s'obre després de marcar una casella que ho diu. Les mateixes 12 paraules donen vaults diferents a cada xarxa.
 
 - Llegeix la cadena del servidor Esplora de Blockstream (`https://blockstream.info/api`), i del de mempool.space
   (`https://mempool.space/api`) quan aquell no respon; o del teu node, i aleshores ningú no veu res.
 - Rebre diu quant costarà gastar aquell vault amb la comissió d'avui. Una despesa fa uns 1.220 vB (més que una de
   normal: la signatura PQSB és llarga), així que rep-hi força més que la comissió, o se'n quedarà la major part.
 - «Signa i envia» signa el resum que has comprovat i l'envia tot seguit, pel servidor de la cadena. «Només signa» el
-  desa, per enviar-lo més tard des de la pàgina o copiant-ne l'hex al teu node. Un vault només es signa un cop: tria bé la comissió, perquè després no es pot apujar. Una comissió de més
+  guarda mentre la cartera és oberta, per enviar-lo més tard des de la pàgina o copiant-ne l'hex al teu node. Un vault només es signa un cop: tria bé la comissió, perquè després no es pot apujar. Una comissió de més
   d'una quarta part del que surt de la cartera, de més de 10 vegades l'estimació del servidor o de més de 100 sat/vB
   demana marcar una casella abans. El canvi només va a la comissió quan mai no podria pagar la seva pròpia despesa, ni
   a 1 sat/vB (uns 1.200 sats); si és més, va a un vault nou, que pot esperar que baixin les comissions.
-- Rebre no dona cap adreça nova mentre les 19 últimes que ha donat no s'hagin cobrat: una cartera restaurada des de
-  les paraules mira 20 vaults més enllà de l'últim usat (100 la primera vegada, i a Vaults amb «Mira 100 vaults més enllà»).
+- Rebre dona el primer vault que no ha rebut mai res. Si en demanes més amb la cartera oberta, dona els següents; si
+  la tanques i hi tornes, torna a donar els que encara no han cobrat. No en dona cap de nou mentre les 19 últimes
+  adreces donades no s'hagin cobrat: una cartera oberta mira 20 vaults més enllà de l'últim usat (100 quan s'obre, i a
+  Vaults amb «Mira 100 vaults més enllà»).
 - Les despeses PQSB són transaccions estàndard normals: els nodes les retransmeten i els miners les minen tal com són,
   sense cap camí especial cap a un miner.
 
@@ -139,24 +142,23 @@ La configuració (el node, la carpeta de dades, el port, l'idioma...) va per var
 | Gastada | la despesa és confirmada |
 | Repetida | més d'un pagament: aquesta versió no la gasta |
 | Exposada | ha rebut diners després de signar-ne la despesa: les obertures ja són públiques |
-| Gastada fora | gastat, després d'importar les paraules, per una transacció que aquesta còpia no va signar: una altra còpia de la cartera, o algú altre que té les paraules |
+| Gastada fora | gastat, després d'obrir la cartera, per una transacció que aquesta còpia no va signar: una altra còpia de la cartera, o algú altre que té les paraules |
 | ALERTA | gastat per una transacció diferent de la que va signar aquesta cartera |
 
 ## Què queda al disc
 
-A `$PQSBW_DATA/<xarxa>/` (carpeta 700, fitxers 600): `wallet.json` (la xarxa, el primer bloc que cal llegir i una
-comprovació de les paraules: un hash, no les paraules), `state.json` (quantes adreces s'han donat) i `vaults/N.json` (la
-despesa signada del vault N, desada abans de mostrar-la). Mentre un vault signa, els fitxers del cercador, que en tenen
-els secrets, són a `vaults/N.jobs/`, o a `PQSBW_JOBS` si hi és (una carpeta en memòria, com una de `/run`), i després
-s'esborren. Les paraules no es guarden enlloc: s'escriuen per obrir la cartera. Una carpeta de la 0.8.9 o d'abans té `seed.json`, les paraules en clar, en lloc de `wallet.json`: el primer
-cop que s'hi escriuen bé les paraules, `wallet.json` ocupa el seu lloc i `seed.json` s'esborra del disc (abans, si ho
-demanes, la pàgina te les ensenya un cop més; escriu-les des del paper, i així comproves que és bo). Una còpia de
-seguretat o una instantània de la carpeta d'abans les conserva. A `$PQSBW_DATA/`
-mateix, `web-url.txt`: la propera adreça de la pàgina amb el token (cadascuna serveix un sol cop). Amb les paraules soles tornen els diners i l'historial; `vaults/*.json` només
-importa per a una despesa signada i encara no confirmada. No hi tornis mai una còpia vella d'aquesta carpeta: restaura
-des de les paraules, quan totes les despeses estiguin confirmades. Per això tancar la cartera les espera.
+Cap cartera: ni les paraules, ni una comprovació de les paraules, ni les adreces, ni les despeses. A `$PQSBW_DATA/`
+(carpeta 700, fitxers 600), `web-url.txt`: la propera adreça de la pàgina amb el token (cadascuna serveix un sol cop).
+A `$PQSBW_DATA/<xarxa>/`, `config.json` si s'ha triat un servidor de la cadena per a aquella xarxa a Preferències. Mentre
+un vault signa, els fitxers del cercador, que en tenen els secrets, són a `jobs/sign-*/` d'aquesta carpeta, o a
+`PQSBW_JOBS` si hi és (una carpeta en memòria, com una de `/run`), i després s'esborren.
 
-Les paraules es queden a la memòria del procés de la pàgina fins que es reinicia, també després de bloquejar-la: Python
+Fins a la 0.9.2, la carpeta de cada xarxa guardava la seva cartera: `wallet.json`, `state.json`, `vaults/` i, fins a
+la 0.8.9, `seed.json` amb les paraules en clar. Aquesta versió no en llegeix cap, i la pàgina ho diu quan arrenca. Un cop
+confirmades totes les despeses d'aquella cartera, es poden esborrar; `seed.json` esborra'l igualment (una còpia de
+seguretat o una instantània de la carpeta encara el té).
+
+Les paraules es queden a la memòria del procés de la pàgina fins que es reinicia, també després de tancar la cartera: Python
 no pot sobreescriure el que allibera. Qui sigui root al servidor, o pugui llegir aquest procés, les pot trobar.
 Reinicia la pàgina després de fer servir la cartera si això t'importa. Des d'un script, llegeix-les un cop sense eco i
 passa-les per una canonada, perquè no quedin a l'historial de la shell:

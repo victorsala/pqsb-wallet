@@ -2,18 +2,18 @@
 
 The address of the page (http://pqsbw.localhost:PORT, a name of its own, so that its cookie does not go to the services
 opened as 127.0.0.1 or localhost) carries a token, written to web-url.txt (600) in the data folder. It works once: it opens a session, kept in memory,
-that ends after SESSION_IDLE unused, on logging out or when the page restarts; the file then holds the next token. A
+that ends after SESSION_IDLE unused or when the page restarts; the file then holds the next token. A
 Host the config does not list is refused. No JavaScript: the Content-Security-Policy allows none. The lock secrets are never on a
-page. The 12 words are on one only when a new wallet is made, and when the one taking it off this machine asks to see
-them.
+page. The 12 words are on one only when a new wallet is made.
 
-One page serves every network of the config (Site), each with its own wallet, folder and node (App). Preferences, at
-the top of every page, picks the network, the language (English or Catalan, pqsbw/i18n.py) and the unit (sats or BTC),
-each kept in a cookie; it also logs out (the session ends) and leads to closing the wallet.
+The server keeps no wallet. A browser opens one by typing its 12 words, any 12 words: the wallet is rebuilt from the
+chain (its vaults, balances and spends), held in memory while that browser uses it, and forgotten when it leaves.
+Nobody can take a place that someone else then needs: there is none. Or a browser makes a new one (12 words, then three
+of them typed back). With one open, home has the totals and four big buttons (Receive, Send, Vaults, History).
 
-With no wallet: make a new one (12 words, then three of them typed back) or import the 12 words (a restore: the vaults,
-balances and spends come back from the chain). With one, home has the totals and four big buttons (Receive, Send,
-Vaults, History); "Close the wallet", from Preferences, takes the wallet off this machine.
+One page serves every network of the config (Site), each with its own folder and node (App). Preferences, at the top
+of every page, picks the network, the language (English or Catalan, pqsbw/i18n.py) and the unit (sats or BTC), each
+kept in a cookie; it also closes the wallet (this browser forgets it), as home does.
 """
 import contextlib
 import glob
@@ -41,9 +41,8 @@ from .chain import ChainError
 from .config import BACKUP_ESPLORA, DEFAULT_ESPLORA, TEST_NETWORKS
 from .i18n import (LANGS, UNITS, amount, amount_input, amount_n, count, day_label, lang, num, parse_amount, plural,
                    set_lang, set_unit, short_when, t, unit, unit_code)
-from .core.store import FileStore, write_private
-from .wallet import (GAP, HIGH_FEE_TIMES, RESTORE_GAP, SETTLED, Unpaid, Wallet, WalletError, payments_of,
-                     plan_id)
+from .core.store import JobFolder, old_wallet, write_private
+from .wallet import GAP, HIGH_FEE_TIMES, RESTORE_GAP, Unpaid, Wallet, WalletError, payments_of, plan_id
 
 try:
     import qrcode
@@ -62,8 +61,8 @@ STATUS = {                                              # the name of each statu
     'repeated': ('Paid twice', 'it got more than one payment: this version only spends vaults with one'),
     'exposed': ('Exposed', 'it got money after its spend was signed: its openings are already public'),
     'alert': ('ALERT', 'spent by a transaction other than the one this wallet signed'),
-    'elsewhere': ('Spent elsewhere', 'spent, after the words were imported, by a transaction this copy did not sign. If '
-                                     'you did not make it from another copy of the wallet, someone else has your words'),
+    'elsewhere': ('Spent elsewhere', 'spent, after the wallet opened, by a transaction this copy did not sign. If you '
+                                     'did not make it from another copy of the wallet, someone else has your words'),
     'unused': ('Unused', 'never given'),
 }
 WARN = ('alert', 'exposed', 'elsewhere', 'repeated')
@@ -81,8 +80,8 @@ ICON = {                                                # the icon of each statu
 STATUS_ICON = {'waiting': ('receive', 'out'), 'incoming': ('clock', 'wait'), 'protected': ('lock', ''),
                'signed': ('send', 'wait'), 'outgoing': ('send', 'wait'), 'spent': ('used', 'dead'), 'unused': ('free', 'dead'),
                **{s: ('warn', 'bad') for s in WARN}}
-ORIGIN = {'import': 'rebuilt from the chain when the words were imported: it was already there, and only the one with '
-                    'the words can spend a vault',
+ORIGIN = {'import': 'read from the chain when the wallet opened: it was already there, and only the one with the words '
+                    'can spend a vault',
           'change': 'rebuilt from the chain: this copy did not sign it, but its change goes to a new vault only the one '
                     'with the words knows'}
 BIP39_ERRORS = {'a phrase has 12 words': 'write the 12 words',
@@ -96,8 +95,9 @@ ABOUT_NET = {'regtest': 'a private test chain of this machine, with coins made o
              'mainnet': 'real bitcoin, with a wallet nobody has audited: only what you can afford to lose'}
 EXPLORER = {'signet': 'https://mempool.space/signet/tx/', 'mainnet': 'https://mempool.space/tx/'}   # regtest has none
 RISK = 'Real bitcoin. This wallet has not been audited: put in it only what you can afford to lose.'
-UNSENT = ('<b>Changed your mind?</b> You can leave it unsent: the coins stay in this vault, safe. But this vault cannot '
-          'make any other spend, as a second signature would reveal more of its secrets. Only sending this one moves them.')
+UNSENT = ('<b>Changed your mind?</b> You can leave it unsent: the coins stay in this vault. While the wallet is open, this '
+          'vault makes no other spend, as a second signature would reveal more of its secrets. But this spend is kept '
+          'only while the wallet is open: leave it without sending it, and it is forgotten.')
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 with open(os.path.join(os.path.dirname(__file__), 'style.css'), encoding='utf-8') as _f:
     CSS = _f.read()
@@ -162,31 +162,29 @@ class Dropped(Exception):
 
 
 class App:
-    """The wallet folder of one network and its chain source (pqsbw/chain.py). Its words are not here: each session
-    opens the wallet with them (Site.keep). default: makes the source of the config, for Preferences to go back to;
-    with none, the page cannot change the source."""
+    """One network: its folder (the chain server picked in Preferences, config.json, and by default the solver's job
+    files), its chain source (pqsbw/chain.py) and the wallets open on it now. No wallet is kept: a session opens one
+    with its words (open), and it goes once no session has it. default: makes the source of the config, for
+    Preferences to go back to; with none, the page cannot change the source. jobs: a folder in memory for the solver's
+    job files (JobFolder); by default, jobs/ in the folder."""
     def __init__(self, datadir, network, node, default=None, jobs=None):
-        self.dir, self.network, self.node, self.default, self.jobs = datadir, network, node, default, jobs
-        self.store = FileStore(datadir, jobs)
+        self.dir, self.network, self.node, self.default = datadir, network, node, default
+        self.jobs = JobFolder(jobs) if jobs else JobFolder(os.path.join(datadir, 'jobs'), made=True)
         self.lock = threading.Lock()
-        self.wallets = weakref.WeakSet()    # the wallets open on this network now, in any session
-        if self.exists():                   # a wallet of another network refused at once; job files a signing left
-            self._mine(Wallet(self.dir, self.node, jobs=jobs))      # when the page died go (Wallet.clean_jobs)
+        self.wallets = weakref.WeakValueDictionary()   # a name of the words (Wallet.check): the wallet open with them
+        self.jobs.clean()                   # job files a signing left when the page died
+        self.old = old_wallet(datadir)      # a wallet folder of 0.9.2 or before, which this version does not read
 
-    def _mine(self, w):
-        if w.network != self.network:
-            raise WalletError(f'{self.dir} holds a wallet of {w.network}, not {self.network}')
-        return w
-
-    def exists(self):
-        """Whether the folder holds a wallet (made, imported, or not taken off yet)."""
-        return self.store.exists()
-
-    def open(self, phrase):
-        """The wallet of the folder, open with its words: WalletError if they are another wallet's, ValueError if they
-        are not 12 words of BIP39."""
-        w = self._mine(Wallet(self.dir, self.node, phrase, self.jobs))
-        self.wallets.add(w)
+    def open(self, phrase, birth=0):
+        """The wallet of these words, its coins read from block `birth` on: the one open with them already, in any
+        session (two browsers never sign one vault twice), or a new one. ValueError if they are not 12 words of
+        BIP39."""
+        w = Wallet(self.network, self.node, phrase, birth, self.jobs)
+        got = self.wallets.get(w.check)
+        if got is not None:
+            got.read_from(birth)
+            return got
+        self.wallets[w.check] = w
         return w
 
     def first_block(self):
@@ -201,7 +199,7 @@ class App:
     def use(self, node):
         """Read the chain from `node` from now on."""
         self.node = node
-        for w in list(self.wallets):
+        for w in list(self.wallets.values()):
             w.node, w.last = node, None
 
 
@@ -209,20 +207,20 @@ SESSION_IDLE = 12 * 3600                # seconds a session lasts unused
 WORDS_IDLE = 30 * 60                    # seconds a wallet a session opened keeps its words unused
 WORDS_MOST = 8 * 3600                   # seconds it keeps them at most, used or not, from when they were typed
 MISSES = 5                              # three words typed wrong this many times in a row: the session drops the wallet
-ASKS = ('close', 'sign', 'chain')       # the forms that ask three of the words back
-
-
 class Session:
-    """A browser that came in with the token: when it was last used, the wallets it opened with their words, the words
-    of a new wallet being written down, and the three words a form asks back. All of it in this memory only. Python
-    cannot overwrite what it frees: a wallet dropped is no longer used, but its words stay in the memory of the process,
-    readable by root, until the server restarts."""
+    """A browser that came in with the token: when it was last used, and the one wallet it has open, or the words of
+    a new one being written down. All of it in this memory only. Python cannot overwrite what it frees: a wallet
+    dropped is no longer used, but its words stay in the memory of the process, readable by root, until the server
+    restarts."""
     def __init__(self, now):
         self.last = now
-        self.wallets = {}                   # network: [the wallet, open with its words, last used, when they were typed]
-        self.pending = {}                   # network: (a new phrase being written down, the three asked back, when)
-        self.ask = {}                       # (what, network): the three words asked, what being one of ASKS
-        self.misses = {}                    # network: the three words typed wrong so many times in a row
+        self.forget()
+
+    def forget(self):
+        self.wallet = None                  # [network, the wallet open with its words, last used, when they were typed]
+        self.pending = None                 # (network, a new phrase being written down, the three asked back, when, block)
+        self.ask = None                     # the three words the form to sign asked back
+        self.misses = 0                     # those typed wrong so many times in a row
 
 
 def _clock():
@@ -278,31 +276,30 @@ class Site:
         return write_url(self.url_file, self.hosts[0])
 
     def enter(self, token):
-        """The token of url_file opens a session, once: its id, the next token written in the file. None if it is not
-        that token (used already, old, or made up)."""
+        """The token of url_file opens a session, once, and forgets everything before: every other session ends, with
+        the wallet it had open, so that one browser is in at a time. Its id, the next token written in the file. None
+        if it is not that token (used already, old, or made up): then nothing changes."""
         with self._door:
             now = read_url(self.url_file) if self.url_file else None
             if not now or not same(token, now[1]):
                 return None
             self.new_url()
+            self.sessions.clear()
             sid = secrets.token_urlsafe(32)
             self.sessions[sid] = Session(_clock())
             return sid
 
     def _expire(self):
-        """Sessions unused for SESSION_IDLE end; wallets unused for WORDS_IDLE, or open for WORDS_MOST, are dropped
-        with their words; so is a new phrase not written down in NEW_WORDS_FOR."""
+        """Sessions unused for SESSION_IDLE end; a wallet unused for WORDS_IDLE, or open for WORDS_MOST, is forgotten
+        with its words; so is a new phrase not written down in NEW_WORDS_FOR."""
         now, wall = _clock(), time.time()
         for s, ses in list(self.sessions.items()):
             if now - ses.last > SESSION_IDLE:
                 del self.sessions[s]
-                continue
-            for net, (w, used, typed) in list(ses.wallets.items()):
-                if now - used > WORDS_IDLE or now - typed > WORDS_MOST:
-                    self._drop(ses, net)
-            for net, got in list(ses.pending.items()):
-                if wall - got[2] > NEW_WORDS_FOR:
-                    del ses.pending[net]
+            elif ses.wallet and (now - ses.wallet[2] > WORDS_IDLE or now - ses.wallet[3] > WORDS_MOST):
+                ses.forget()
+            elif ses.pending and wall - ses.pending[3] > NEW_WORDS_FOR:
+                ses.pending = None
         return now
 
     def sweep(self):
@@ -320,69 +317,37 @@ class Site:
                     return ses
         return None
 
-    def wallet(self, ses, network):
-        """The wallet ses opened on network, if it still has its words; using it keeps them WORDS_IDLE more."""
+    def wallet(self, ses):
+        """(network, the wallet) ses has open, or None; using it keeps its words WORDS_IDLE more."""
         with self._door:
-            got = ses.wallets.get(network)
-            if not got:
+            if not ses.wallet:
                 return None
-            got[1] = _clock()
-            return got[0]
+            ses.wallet[2] = _clock()
+            return ses.wallet[0], ses.wallet[1]
 
     def keep(self, ses, network, w):
-        """w, open with its words, for ses only: another browser types them too."""
+        """w, open with its words, for ses only: another browser types them too. The one wallet of ses."""
         with self._door:
             now = _clock()
-            ses.wallets[network] = [w, now, now]
-            ses.misses.pop(network, None)
+            ses.forget()
+            ses.wallet = [network, w, now, now]
 
-    @staticmethod
-    def _drop(ses, network):
-        """ses drops network's wallet, its words, and the three words its forms asked."""
-        ses.wallets.pop(network, None)
-        ses.misses.pop(network, None)
-        for what in ASKS:
-            ses.ask.pop((what, network), None)
-
-    def forget(self, ses, network):
-        """ses drops network's wallet and its words (Lock)."""
+    def forget(self, ses):
+        """ses forgets everything (Close): its wallet and its words, new words being written down, the three words
+        asked. The session goes on: coming back takes the 12 words, not a new address."""
         with self._door:
-            self._drop(ses, network)
+            ses.forget()
 
-    def missed(self, ses, network, wrong):
-        """Count the three words typed in ses for network's wallet: wrong, one more in a row; right, none. True once
-        MISSES wrong in a row have made ses drop the wallet: its 12 words are typed again."""
+    def missed(self, ses, wrong):
+        """Count the three words typed in ses: wrong, one more in a row; right, none. True once MISSES wrong in a row
+        have made ses forget the wallet: its 12 words are typed again."""
         with self._door:
-            if not wrong:
-                ses.misses.pop(network, None)
+            ses.misses = ses.misses + 1 if wrong else 0
+            if ses.misses < MISSES:
                 return False
-            ses.misses[network] = ses.misses.get(network, 0) + 1
-            if ses.misses[network] < MISSES:
-                return False
-            self._drop(ses, network)
+            ses.forget()
             return True
 
-    def forget_everywhere(self, network):
-        """Every session drops network's wallet, and a new one being written down: the wallet was closed, or another
-        took its place."""
-        with self._door:
-            for ses in self.sessions.values():
-                self._drop(ses, network)
-                ses.pending.pop(network, None)
-
-    def leave(self, sid):
-        with self._door:
-            for s in [s for s in self.sessions if same(s, sid)]:
-                del self.sessions[s]
-
-    def leave_all(self):
-        with self._door:
-            self.sessions.clear()
-
-    def open_sessions(self):
-        with self._door:
-            self._expire()
-            return len(self.sessions)
 
 
 def same(a, b):
@@ -422,6 +387,13 @@ class Handler(BaseHTTPRequestHandler):
         if force or not last or time.time() - last['at'] > 30:
             return self.w.scan()
         return last
+
+    def _open(self):
+        """The one wallet this browser has open, if any: its network is the page's."""
+        got = self.site.wallet(self.sess)
+        self.w = got and got[1]
+        if got:
+            self.app = self.site.apps[got[0]]
 
     def _pick(self):
         """The preferences of the request, from its cookies: language, unit and network."""
@@ -504,39 +476,28 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, CSS, 'text/css; charset=utf-8')
         self._pick()
         if 't' in q:                        # the address with the token: a session, and the token is spent
-            old = self._sid()
-            sid = self.site.enter(q['t'])
+            sid = self.site.enter(q['t'])   # every session before ends, this browser's own too
             if sid:
-                if old:                     # the session this browser had ends: nobody else has its id
-                    self.site.leave(old)
                 return self._redirect('/', [('Set-Cookie', f'{self.site.cookie()}={sid}; HttpOnly; SameSite=Strict; Path=/')])
             if not self._authed():
                 return self.page_locked('used')
             return self._redirect('/')
         if not self._authed():
-            return self.page_locked('out' if q.get('out') == '1' else None)
-        self.w = self.site.wallet(self.sess, self.app.network)
+            return self.page_locked()
+        self._open()
         try:
             with self.app.lock:
                 p = u.path.rstrip('/') or '/'
                 if p == '/preferences':
                     return self.page_prefs(q.get('done'))
-                if not self.app.exists():
-                    if p == '/':
-                        return self.page_welcome(q.get('done'))
-                    if p == '/new':
-                        return self.page_new(q.get('step') == '2')
-                    if p == '/import':
-                        return self.page_import()
-                    return self._redirect('/')
-                if p in ('/new', '/import'):
-                    return self._redirect('/')
-                if self.w is None:              # its words not typed in this browser: nothing of the wallet shows
+                if self.w is None:              # no wallet open in this browser: open one with its words, or make one
                     if p == '/':
                         return self.page_open(q.get('done'))
+                    if p == '/new':
+                        return self.page_new(q.get('step') == '2')
                     return self._redirect('/')
-                if p == '/close':
-                    return self.page_close()
+                if p == '/new':
+                    return self._redirect('/')
                 if p == '/':
                     return self.page_home(q.get('done'))
                 if p == '/receive':
@@ -573,50 +534,36 @@ class Handler(BaseHTTPRequestHandler):
         if origin and origin not in ['http://' + h for h in self.site.hosts]:
             return self._send(403, 'wrong origin', 'text/plain')
         self._pick()
-        self.w = self.site.wallet(self.sess, self.app.network)
+        self._open()
         try:
             f = self._form()
             if not same(f.get('csrf', ''), self.site.csrf):
                 return self._send(403, 'bad form token', 'text/plain')
             p = self.path.split('?')[0].strip('/').split('/')
-            if p not in (['preferences'], ['logout']) and f.get('page_net') != self.app.network:
+            if p != ['preferences'] and f.get('page_net') != self.app.network:
                 was = f.get('page_net') if f.get('page_net') in self.site.apps else t('another network')
                 return self._error(t('That page was of {was}, and the wallet is now on {now}: nothing was done. Open the '
                                      'page again.', was=was, now=self.app.network))
             if p == ['preferences']:
                 return self.post_prefs(f)
-            if p == ['logout']:                 # this browser's session, or with all=1 every one
-                if f.get('all') == '1':
-                    self.site.leave_all()
-                else:
-                    self.site.leave(self._sid())
-                return self._redirect('/?out=1', [('Set-Cookie', f'{self.site.cookie()}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')])
             if not self.app.lock.acquire(timeout=1):
                 return self._error(t('the wallet is busy (signing?): try again in a while'))
             try:
                 if p == ['preferences', 'chain']:
                     return self.post_chain(f)
-                if not self.app.exists():
-                    if p == ['new']:
-                        return self.post_new(f)
-                    if p == ['new', 'other']:
-                        self.sess.pending.pop(self.app.network, None)
-                        return self._redirect('/new')
-                    if p == ['import']:
-                        return self.post_import(f)
-                    return self._redirect('/')
                 w = self.w
                 if w is None:
                     if p == ['open']:
                         return self.post_open(f)
-                    if p == ['words'] and self.app.store.seed():      # up to 0.8.9 the words were kept here
-                        return self.page_words()
+                    if p == ['new']:
+                        return self.post_new(f)
+                    if p == ['new', 'other']:
+                        self.sess.pending = None
+                        return self._redirect('/new')
                     return self._redirect('/')
-                if p == ['lock']:
-                    self.site.forget(self.sess, self.app.network)
-                    return self._redirect('/?done=locked')
-                if p == ['close']:
-                    return self.post_close(f)
+                if p == ['close']:                  # close the wallet: this browser forgets everything
+                    self.site.forget(self.sess)
+                    return self._redirect('/?done=closed')
                 if p == ['rescan']:
                     if f.get('deep') == '1':
                         w.scan(deep=True)
@@ -632,13 +579,13 @@ class Handler(BaseHTTPRequestHandler):
                 if len(p) >= 2 and p[0] == 'send' and p[1].isdigit():
                     i = int(p[1])
                     if len(p) == 3 and p[2] == 'sign':          # only the plan the summary showed (its plan_id),
-                        if not self._three_ok('sign', f):                         # and three of the words
+                        if not self._three_ok(f):                                 # and three of the words
                             return self.page_review(i, self._rows(f), f.get('rate', ''),
                                                     w.plan(i, self._pays(f), self._rate(f)),
                                                     t('A word is not the right one: nothing was signed.'))
                         w.spend(i, self._pays(f), self._rate(f), expect=f.get('plan', ''),
                                 high_fee_ok=f.get('high_fee') == 'yes')
-                        self.sess.ask.pop(('sign', self.app.network), None)
+                        self.sess.ask = None
                         w.last = None
                         if f.get('then') != 'send':             # Only sign: sent later, or from a node of one's own
                             return self._redirect(f'/vault/{i}?done=signed')
@@ -670,12 +617,11 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------ preferences, and the page with no token
     def page_locked(self, why=None):
-        """why: 'out' (logged out), 'used' (a token used already, or old), None (no session, or it ended)."""
-        msg = {'out': t('You logged out of this browser.'),
-               'used': t('That address was used already: each one opens the page once.')}.get(why) or t('This page needs its address with the token.')
+        """why: 'used' (a token used already, or old), None (no session, or it ended)."""
+        msg = {'used': t('That address was used already: each one opens the page once.')}.get(why) or t('This page needs its address with the token.')
         self._html(403, t('PQSB wallet'),
                    f'<header><span class="brand">{e(t("PQSB wallet"))}</span></header><h1>{e(msg)}</h1>'
-                   f'<p class="mut">{e(t("To open the wallet, open the address in web-url.txt, in the data folder of the server. Each one works once, and the file then holds a new one. A session ends after 12 hours unused, on logging out or when the server restarts."))}</p>')
+                   f'<p class="mut">{e(t("To come in, open the address in web-url.txt, in the data folder of the server. Each one works once, and the file then holds a new one. Coming in forgets everything before: one browser is in at a time. A session ends after 12 hours unused, or when the server restarts."))}</p>')
 
     def page_prefs(self, done=None, error=None, typed=None):
         def pick(name, current, items):     # items: (value, name shown, what it is)
@@ -683,8 +629,7 @@ class Handler(BaseHTTPRequestHandler):
                            f'{" checked" if v == current else ""}><span class="t">{e(shown)}</span>'
                            f'<span class="d">{e(about)}</span></label>' for v, shown, about in items)
         apps = self.site.apps.values()
-        nets = pick('net', self.app.network, [(a.network, a.network, t(ABOUT_NET[a.network]) + ' · ' +
-                                               (t('a wallet') if a.exists() else t('no wallet yet'))) for a in apps])
+        nets = pick('net', self.app.network, [(a.network, a.network, t(ABOUT_NET[a.network])) for a in apps])
         only = ('' if len(self.site.apps) > 1 else
                 f'<p class="hint">{e(t("This server offers only {net}: PQSBW_NETWORKS says which networks it offers.", net=self.app.network))}</p>')
         langs = pick('lang', lang(), [(k, v, '') for k, v in LANGS.items()])
@@ -695,22 +640,18 @@ class Handler(BaseHTTPRequestHandler):
         note = f'<p class="note ok">{e(note)}</p>' if note else ''
         if error:
             note += f'<p class="note">{e(error)}</p>'
-        close = (f'<h2>{e(t("Wallet"))}</h2><p class="mut">{e(t("Lock it: this browser stops using the 12 words, and asks for them again. It also happens after 30 minutes unused, and 8 hours after you typed them."))}</p>'
-                 f'<form method="post" action="/lock">{self._csrf()}<button class="btn sec wide">{e(t("Lock the wallet"))}</button></form>'
-                 f'<p class="mut mt1">{e(t("Close the wallet: it erases it from this server (the records of its spends), once you show you have the words. The money stays on the chain."))}</p>'
-                 f'<a class="btn sec wide" href="/close">{e(t("Close the wallet"))}</a>' if self.w else '')
+        close = (f'<h2>{e(t("Wallet"))}</h2>'
+                 f'<form method="post" action="/close">{self._csrf()}<button class="btn sec wide">{e(t("Close the wallet"))}</button></form>'
+                 f'<p class="hint">{e(t("This browser forgets everything. To come back, type the 12 words, or make a new wallet."))}</p>'
+                 if self.w else '')
         body = (f'<h1>{e(t("Preferences"))}</h1>{note}'
                 f'<form method="post" action="/preferences">{self._csrf()}'
-                f'<h2>{e(t("Network"))}</h2><p class="mut">{e(t("Each network has its own wallet and its own words."))}</p>{nets}{only}'
+                f'<h2>{e(t("Network"))}</h2><p class="mut">{e(t("The same words open another wallet on each network."))}'
+                f'{" " + e(t("Changing the network closes the wallet.")) if self.w else ""}</p>{nets}{only}'
                 f'<h2>{e(t("Language"))}</h2>{langs}'
                 f'<h2>{e(t("Unit"))}</h2>{units}<p class="hint">{e(t("Fees are always in sat/vB."))}</p>'
                 f'<button class="btn wide">{e(t("Save"))}</button></form>'
                 f'{self._chain_form(typed or {})}'
-                f'<h2>{e(t("Session"))}</h2><p class="mut">{e(t("Log out of this browser: the session ends on the server too. To come back, open the address in web-url.txt again."))}</p>'
-                f'<form method="post" action="/logout">{self._csrf()}<button class="btn sec wide">{e(t("Log out"))}</button></form>'
-                f'<p class="mut mt1">{e(t("Sessions open now, in any browser, this one included: {n}. Logging them all out ends this one too.", n=self.site.open_sessions()))}</p>'
-                f'<form method="post" action="/logout">{self._csrf()}<input type="hidden" name="all" value="1">'
-                f'<button class="btn sec wide">{e(t("Log out every session"))}</button></form>'
                 f'{close}<p class="hint">pqsb-wallet {e(VERSION)}</p>')
         self._page(t('Preferences'), body)
 
@@ -726,10 +667,6 @@ class Handler(BaseHTTPRequestHandler):
             head += f'<p class="mut">{e(t("Marked as your own server: the wallet believes it alone.") if a.node.mine else t("This network has no default server to ask too: the wallet believes this one alone."))}</p>'
         if not a.default:
             return head
-        if a.exists() and not self.w:       # whom the wallet believes about its coins: changed with its words only
-            return head + f'<p class="mut">{e(t("To change it, open the wallet with its 12 words first."))}</p>'
-        words = (f'<p class="mut">{e(t("To change it, type these three of your 12 words."))}</p>'
-                 f'{self._ask(self._three("chain", keep=bool(typed)))}' if a.exists() else '')
         own = chain.own_settings(a.dir)
         kind = typed.get('chain') or own.get('chain') or 'default'
         try:
@@ -761,7 +698,8 @@ class Handler(BaseHTTPRequestHandler):
                 + field('rpc', t('Bitcoin Core: address'), 'url', pick.get('rpc', '')) + field('rpc_user', t('Bitcoin Core: user'), 'text', pick.get('rpc_user', ''))
                 + field('rpc_password', t('Bitcoin Core: password'), 'password')
                 + f'<p class="hint">{e(t("A public server sees the addresses of your vaults and your IP address, and you trust it for what it says is on the chain. Your own node shows nothing to anyone."))}</p></div>'
-                + words + f'<button class="btn sec wide">{e(t("Connect"))}</button></form>')
+                + f'<p class="hint">{e(t("It is the server of this page, for every wallet of {net}: whoever has a session can change it.", net=a.network))}</p>'
+                + f'<button class="btn sec wide">{e(t("Connect"))}</button></form>')
 
     def post_chain(self, f):
         """Change where this network's wallet reads the chain: a source that answers is kept in its folder's
@@ -769,12 +707,6 @@ class Handler(BaseHTTPRequestHandler):
         a, kind = self.app, f.get('chain')
         if not a.default or kind not in ('default', 'esplora', 'bitcoind'):
             return self._redirect('/preferences')
-        if a.exists():                      # a server marked as one's own is believed alone, as signing believes it:
-            if self.w is None:              # only the browser that has the wallet open, with three of its words
-                return self._redirect('/')
-            if not self._three_ok('chain', f):
-                return self.page_prefs(error=t('A word is not the right one: nothing changed.'),
-                                       typed={k: v for k, v in f.items() if k != 'rpc_password'})
         url = re.compile(r'https?://[^\s<>"]+')
         if kind == 'esplora':
             own = {'chain': 'esplora', 'esplora': f.get('esplora', '').strip(), 'esplora_mine': f.get('esplora_mine') == 'yes'}
@@ -805,31 +737,19 @@ class Handler(BaseHTTPRequestHandler):
         elif os.path.exists(path):
             os.remove(path)
         a.use(node)
-        self.sess.ask.pop(('chain', a.network), None)
         self._redirect('/preferences?done=chain')
 
     def post_prefs(self, f):
         keep = [(name, f.get(field)) for name, field, ok in ((LANG_COOKIE, 'lang', LANGS), (UNIT_COOKIE, 'unit', UNITS),
                                                              (NET_COOKIE, 'net', self.site.apps)) if f.get(field) in ok]
         moved = f.get('net') in self.site.apps and f['net'] != self.app.network
-        self._redirect('/' if moved else '/preferences?done=saved', [('Set-Cookie', f'{k}={v}{KEEP}') for k, v in keep])
+        closed = moved and self.w is not None
+        if moved:                           # one wallet a browser: another network closes it
+            self.site.forget(self.sess)
+        self._redirect('/?done=closed' if closed else '/' if moved else '/preferences?done=saved',
+                       [('Set-Cookie', f'{k}={v}{KEEP}') for k, v in keep])
 
-    # ------------------------------------------------------------ no wallet yet: new or imported
-    def page_welcome(self, done=None):
-        note = (f'<p class="note ok">{e(t("Wallet closed: it was erased from this server. The money stays on the chain and comes back if you import the words."))}</p>'
-                if done == 'closed' else '')
-        sync = self.app.syncing()
-        if sync:
-            note += (f'<p class="note">{e(t("The node is still syncing: block {h} of {all}. Wait for it before you make or import a wallet.", h=count(sync[0]), all=count(sync[1])))}</p>')
-        body = (f'<h1>{e(t("No wallet"))}</h1>{note}<p class="mut">'
-                f'{e(t("Every address of this wallet is a PQSB vault, and all of them come from 12 words. Make a new one or import the words of one you have."))}</p>'
-                f'<div class="big">'
-                f'<a class="main" href="/new"><span class="ico">+</span><span class="lbl">{e(t("New wallet"))}</span>'
-                f'<span class="sub">{e(t("12 new words to write down"))}</span></a>'
-                f'<a href="/import"><span class="ico">↺</span><span class="lbl">{e(t("Import words"))}</span>'
-                f'<span class="sub">{e(t("restore a wallet: its vaults and balances come from the chain"))}</span></a></div>')
-        self._page(t('PQSB wallet'), body, back=False)
-
+    # ------------------------------------------------------------ no wallet open: open one with its words, or make one
     def _words(self, phrase):
         return '<ol class="words">' + ''.join(f'<li><span>{k + 1}</span>{e(wd)}</li>' for k, wd in enumerate(phrase.split())) + '</ol>'
 
@@ -840,7 +760,7 @@ class Handler(BaseHTTPRequestHandler):
             f'autocapitalize="none" spellcheck="false" required></div>' for k in which) + '</div>'
 
     def _risk(self):
-        """On mainnet, a box to tick before a wallet is made or imported: the browser asks for it, and so does post_new."""
+        """On mainnet, a box to tick before a wallet is made or opened: the browser asks for it, and so do post_new and post_open."""
         if self.app.network in TEST_NETWORKS:
             return ''
         return (f'<label class="agree"><input type="checkbox" name="risk" value="yes" required><span>'
@@ -860,30 +780,30 @@ class Handler(BaseHTTPRequestHandler):
         """The words typed in the boxes of _ask, by position."""
         return {k: f.get(f'p{k}', '') for k in which}
 
-    def _three(self, what, keep=False):
-        """The three words a form of this session asks back (what: one of ASKS): new each time it is shown, the same
-        after a word typed wrong (new ones would help whoever knows a few of the words)."""
-        k = (what, self.app.network)
-        if not keep or k not in self.sess.ask:
-            self.sess.ask[k] = three()
-        return self.sess.ask[k]
+    def _three(self, keep=False):
+        """The three words the form to sign asks back: new each time it is shown, the same after a word typed wrong
+        (new ones would help whoever knows a few of the words)."""
+        if not keep or not self.sess.ask:
+            self.sess.ask = three()
+        return self.sess.ask
 
-    def _three_ok(self, what, f):
-        """Whether f has the three words this session's form asked (what: one of ASKS), at the places it chose. False
-        if it asked none. Typed wrong, they count: Dropped once MISSES in a row made this browser drop the wallet."""
-        which = self.sess.ask.get((what, self.app.network))
+    def _three_ok(self, f):
+        """Whether f has the three words the form to sign asked, at the places it chose. False if it asked none. Typed
+        wrong, they count: Dropped once MISSES in a row made this browser forget the wallet."""
+        which = self.sess.ask
         if not which:
             return False
         ok = self.w.check_words(self._typed(f, which))
-        if self.site.missed(self.sess, self.app.network, not ok):
+        if self.site.missed(self.sess, not ok):
             raise Dropped
         return ok
 
     def page_new(self, check=False, error=None):
-        a, mine = self.app, self.sess.pending
-        if a.network not in mine or time.time() - mine[a.network][2] > NEW_WORDS_FOR:
-            mine[a.network], check = (bip39.new_phrase(), three(), time.time()), False
-        phrase, which, _ = mine[a.network]
+        a, got = self.app, self.sess.pending
+        if not got or got[0] != a.network or time.time() - got[3] > NEW_WORDS_FOR:
+            got = self.sess.pending = (a.network, bip39.new_phrase(), three(), time.time(), a.node.tip())
+            check = False
+        _, phrase, which, _, birth = got
         if check:
             body = (f'<h1>{e(t("New wallet"))}</h1>'
                     f'<p class="mut">{t("<b>2. Check that you have them.</b> Type these three of the words you wrote down.")}</p>'
@@ -894,7 +814,9 @@ class Handler(BaseHTTPRequestHandler):
         body = (f'<h1>{e(t("New wallet"))}</h1><p class="mut">'
                 f'{t("<b>1. Write down the 12 words</b> by hand, in order, and keep them away from the computer. Whoever has them has the money, and without them it cannot be recovered.")} '
                 f'{e(t("This server does not keep them: you will type them to open the wallet."))}</p>'
-                f'{self._words(phrase)}<p class="note">'
+                f'{self._words(phrase)}'
+                f'<p class="mut">{e(t("Write down too the block it starts at, {h}. Typing it when you open the wallet makes reading the chain faster; without it, the wallet still opens.", h=count(birth)))}</p>'
+                f'<p class="note">'
                 f'{e(t("It is a test network, but practise as if it were real.") if a.network in TEST_NETWORKS else t("This is real bitcoin: whoever has these words has the money."))}</p>'
                 f'<a class="btn wide" href="/new?step=2">{e(t("I have written them down"))}</a>'
                 f'<form method="post" action="/new/other">{self._csrf()}<button class="btn sec wide">{e(t("Other words"))}'
@@ -903,134 +825,64 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_new(self, f):
         a = self.app
-        got = self.sess.pending.get(a.network)
-        if not got or time.time() - got[2] > NEW_WORDS_FOR:
+        got = self.sess.pending
+        if not got or got[0] != a.network or time.time() - got[3] > NEW_WORDS_FOR:
             return self._redirect('/new')
-        phrase, which, _ = got
+        _, phrase, which, _, birth = got
         if not self._risk_ok(f):
             return self.page_new(True, t('Tick the box first: this wallet has not been audited.'))
         if not self._typed_ok(f, phrase, which):
             return self.page_new(True, t('A word is not the right one. Look at them again.'))
-        Wallet.create(a.dir, a.network, phrase, birth=a.node.tip())
-        self.site.forget_everywhere(a.network)
-        self.site.keep(self.sess, a.network, a.open(phrase))
+        self.site.keep(self.sess, a.network, a.open(phrase, birth))       # the new words go: the wallet holds them
         self._redirect('/?done=new')
 
-    def page_import(self, error=None, words='', birth=None):
-        first, tip = self.app.first_block(), self.app.node.tip()
+    def page_open(self, done=None, error=None, words='', birth=None):
+        a = self.app
+        first, tip = a.first_block(), a.node.tip()
+        note = {'closed': f'<p class="note ok">{e(t("Wallet closed: this browser forgot everything."))}</p>',
+                'dropped': f'<p class="note">{e(t("Words typed wrong {n} times in a row: this browser dropped the wallet. To open it again, type its 12 words.", n=MISSES))}</p>'
+                }.get(done, '')
+        sync = a.syncing()
+        if sync:
+            note += (f'<p class="note">{e(t("The node is still syncing: block {h} of {all}. Wait for it before you open a wallet.", h=count(sync[0]), all=count(sync[1])))}</p>')
         hint = (t('This node is pruned: it only keeps the blocks from {first} on. A wallet with money received earlier '
                   'would need an unpruned node.', first=count(first)) if first else t('From block 0 it reads everything.'))
         err = f'<p class="note">{e(error)}</p>' if error else ''
-        body = (f'<h1>{e(t("Import words"))}</h1><p class="mut">'
-                f'{e(t("Type the 12 words of the wallet, in order. The vaults, the balances and the spends are read again from the chain."))}</p>{err}'
-                f'<form method="post" action="/import">{self._csrf()}<div class="card">'
+        body = (f'<h1>{e(t("Open a wallet"))}</h1>{note}<p class="mut">'
+                f'{e(t("Type your 12 words, by hand. The wallet is read from the chain, and this server keeps nothing of it: it forgets it when you close it, or after 30 minutes unused."))}</p>{err}'
+                f'<form method="post" action="/open">{self._csrf()}<div class="card">'
                 f'<label class="f">{e(t("The 12 words"))}</label><textarea class="words-in" name="words" autocomplete="off" '
                 f'autocapitalize="none" spellcheck="false" required>{e(words)}</textarea>'
                 f'<label class="f">{e(t("First block to read"))}</label>'
                 f'<input type="number" name="block" value="{e(first if birth is None else birth)}" min="{first}" max="{tip}" step="1">'
                 f'<p class="hint">{e(hint)} {e(t("If you know the block of when you made it, put it in: reading will be faster."))}</p></div>'
-                f'{self._risk()}<button class="btn wide">{e(t("Restore the wallet"))}</button></form>')
-        self._page(t('Import words'), body)
+                f'{self._risk()}<button class="btn wide">{e(t("Open"))}</button></form>'
+                f'<div class="big">'
+                f'<a href="/new"><span class="ico">+</span><span class="lbl">{e(t("New wallet"))}</span>'
+                f'<span class="sub">{e(t("12 new words to write down"))}</span></a></div>')
+        self._page(t('Open a wallet'), body, back=False)
 
-    def post_import(self, f):
+    def post_open(self, f):
         a, words, birth = self.app, f.get('words', ''), f.get('block', '').strip()
         if not self._risk_ok(f):
-            return self.page_import(t('Tick the box first: this wallet has not been audited.'), words, birth)
+            return self.page_open(error=t('Tick the box first: this wallet has not been audited.'), words=words, birth=birth)
         try:
             phrase = bip39.check(words)
         except ValueError as x:
-            return self.page_import(bip39_error(x), words, birth)
+            return self.page_open(error=bip39_error(x), words=words, birth=birth)
         first, tip = a.first_block(), a.node.tip()
+        birth = birth or str(first)
         if not birth.isdigit() or not first <= int(birth) <= tip:
-            return self.page_import(t('the first block must be a number between {a} and {b}', a=count(first), b=count(tip)),
-                                    words, birth)
-        Wallet.create(a.dir, a.network, phrase, birth=int(birth), restore=True)
-        self.site.forget_everywhere(a.network)
-        w = a.open(phrase)
-        self.site.keep(self.sess, a.network, w)
-        w.scan()
-        self._redirect('/?done=restored')
-
-    # ------------------------------------------------------------ taking the wallet off this machine
-    def page_close(self, error=None):
-        s = self._scan(force=True)
-        signed, waiting = self.w.unsettled(s)
-        if signed or waiting:
-            links = ', '.join(f'<a href="/vault/{i}">{i}</a>' for i in signed or waiting)
-            if signed:
-                why = t('It cannot be closed now: vault {links} has a spend signed but not sent. Only this copy knows it. '
-                        'If you close and then restore, the vault could be signed again, and each signature shows more of '
-                        'its secrets. Send it first.', links=links)
-            else:
-                why = t('It cannot be closed yet: the spend of vault {links} is sent but does not have {conf} yet. If it '
-                        'dropped out of the mempool after you close, a restore would see the vault unspent, and it could be '
-                        'signed a second time. Come back once it is confirmed.', links=links,
-                        conf=plural(SETTLED.get(self.app.network, 1), '{n} confirmation', '{n} confirmations'))
-            body = f'<h1>{e(t("Close the wallet"))}</h1><p class="note">{why}</p>'
-            return self._page(t('Close the wallet'), body)
-        which = self._three('close', keep=error is not None)
-        body = (f'<h1>{e(t("Close the wallet"))}</h1>'
-                f'<p>{e(t("It erases this wallet from this server: the records of its spends. The money does not move: it is on the chain, and all of it comes back if you import the words."))} '
-                f'{e(t("The chain server chosen in Preferences stays, for the next wallet of this network."))}</p>'
-                f'<p class="note">{e(t("Without the words you can never get it back. To confirm you have them, type three."))}</p>'
-                f'<form method="post" action="/close">{self._csrf()}{self._ask(which, error)}'
-                f'<button class="btn wide danger">{e(t("Erase the wallet from this server"))}</button></form>')
-        self._page(t('Close the wallet'), body)
-
-    def post_close(self, f):
-        if ('close', self.app.network) not in self.sess.ask:
-            return self._redirect('/close')
-        if not self._three_ok('close', f):
-            return self.page_close(t('A word is not the right one: nothing was erased.'))
-        self.w.forget()
-        self.site.forget_everywhere(self.app.network)
-        self._redirect('/?done=closed')
-
-    # ------------------------------------------------------------ opening the wallet with its words
-    def page_open(self, done=None, error=None, words=''):
-        old = self.app.store.seed() is not None
-        note = {'locked': f'<p class="note ok">{e(t("Wallet locked: this browser no longer uses its words."))}</p>',
-                'dropped': f'<p class="note">{e(t("Words typed wrong {n} times in a row: this browser dropped the wallet. To open it again, type its 12 words.", n=MISSES))}</p>'
-                }.get(done, '')
-        if old:
-            note += (f'<p class="note">{e(t("This wallet comes from an earlier version, which kept its 12 words on this server. Once you type them here, that copy is erased from this disk (not from backups of it): from then on only you have them. Type them from your paper, not from the screen: that also proves the paper is right."))}</p>'
-                     f'<form method="post" action="/words">{self._csrf()}'
-                     f'<button class="btn sec wide">{e(t("I have not written them down: show them"))}</button></form>')
-        err = f'<p class="note">{e(error)}</p>' if error else ''
-        body = (f'<h1>{e(t("Open the wallet"))}</h1>{note}<p class="mut">'
-                f'{e(t("Type its 12 words, by hand: do not keep them in a file to paste. This server writes them nowhere. It holds them in memory while this browser uses the wallet, and stops using them after 30 minutes unused, 8 hours after you typed them, when you lock it and when you log out. They leave its memory for good when the server restarts."))}</p>{err}'
-                f'<form method="post" action="/open">{self._csrf()}<div class="card">'
-                f'<label class="f">{e(t("The 12 words"))}</label><textarea class="words-in" name="words" autocomplete="off" '
-                f'autocapitalize="none" spellcheck="false" required>{e(words)}</textarea></div>'
-                f'<button class="btn wide">{e(t("Open"))}</button></form>')
-        self._page(t('Open the wallet'), body, back=False)
-
-    def post_open(self, f):
-        a, words = self.app, f.get('words', '')
-        try:
-            w = a.open(words)
-        except ValueError as x:
-            return self.page_open(error=bip39_error(x), words=words)
-        except WalletError as x:
-            return self.page_open(error=t(str(x)), words=words)
-        self.site.keep(self.sess, a.network, w)
+            return self.page_open(error=t('the first block must be a number between {a} and {b}', a=count(first),
+                                          b=count(tip)), words=words, birth=birth)
+        self.site.keep(self.sess, a.network, a.open(phrase, int(birth)))
         self._redirect('/')
-
-    def page_words(self):
-        """Up to 0.8.9 the words were kept here: shown once more, before typing them makes this server forget them."""
-        body = (f'<h1>{e(t("The 12 words"))}</h1><p class="mut">'
-                f'{e(t("Write them down by hand, in order, and keep them away from the computer. Whoever has them has the money."))}</p>'
-                f'{self._words(self.app.store.seed()["phrase"])}'
-                f'<a class="btn wide" href="/">{e(t("I have written them down"))}</a>')
-        self._page(t('The 12 words'), body)
 
     # ------------------------------------------------------------ home
     def page_home(self, done=None):
         s = self._scan()
         tot = s['total']
-        msg = {'new': t('Wallet created. You can receive now.'),
-               'restored': t('Wallet restored from the words: the vaults, the balances and the spends come from the chain.')
-               }.get(done)
+        msg = {'new': t('Wallet created. You can receive now.')}.get(done)
         notes = f'<p class="note ok">{e(msg)}</p>' if msg else ''
         notes += ''.join(f'<p class="note">Vault <a href="/vault/{v["index"]}">{v["index"]}</a>: {status(v["status"])} '
                          f'{e(status_why(v["status"]))}</p>' for v in s['vaults'] if v['status'] in WARN)
@@ -1063,7 +915,7 @@ class Handler(BaseHTTPRequestHandler):
                 f'<span class="sub">{e(plural(len(s["history"]), "{n} movement", "{n} movements"))}</span></a></div>'
                 f'<div class="foot"><span>{e(t("Block {h}, read at {time}", h=count(s["tip"]), time=read_at))}</span>'
                 f'<form method="post" action="/rescan">{self._csrf()}<button class="btn sec small">{e(t("Read the chain again"))}</button>'
-                f'<button class="btn sec small" formaction="/lock">{e(t("Lock"))}</button></form></div>')
+                f'<button class="btn sec small" formaction="/close">{e(t("Close"))}</button></form></div>')
         self._page(t('PQSB wallet'), body, back=False)
 
     # ------------------------------------------------------------ receive
@@ -1243,7 +1095,7 @@ class Handler(BaseHTTPRequestHandler):
                 f'{dropped}{high}'
                 f'<p class="note">{t("A vault is signed <b>only once</b>. Once signed, this spend is the only one it will have: if you do not send it, the money stays in the vault but you cannot make any other.")}</p>'
                 f'<form method="post" action="/send/{i}/sign">{self._csrf()}{signs}'
-                f'<p class="mut">{e(t("To sign, type these three of your 12 words."))}</p>{self._ask(self._three("sign", keep=error is not None), error)}{box}'
+                f'<p class="mut">{e(t("To sign, type these three of your 12 words."))}</p>{self._ask(self._three(keep=error is not None), error)}{box}'
                 f'<button class="btn wide" name="then" value="send">{e(t("Sign and send ({net})", net=self.app.network))}</button>'
                 f'<button class="btn sec wide" name="then" value="keep">{e(t("Only sign: I will send it later, or from my own node"))}</button></form>'
                 f'<form method="post" action="/send/{i}">{self._csrf()}{hidden(rate)}'
@@ -1305,12 +1157,12 @@ class Handler(BaseHTTPRequestHandler):
                 rows += (f'<div class="item"><span class="ic {"out" if mine else "bad"}">↑</span>'
                          f'<span class="t">{e(t("Output" if mine else "Unknown output"))} {short(c["spent_by"])}</span>'
                          f'<span class="amt r">−{amount_n(c["value"])}</span><span class="d">{short_when(c.get("spent_time"))} {e(where)}</span></div>')
-        msg = {'signed': t('Spend signed and saved. You can send it now.'),
+        msg = {'signed': t('Spend signed. You can send it now.'),
                'broadcast': t('Spend sent: it is in the mempool now.')}.get(done)
         moves = (self._empty(t('The chain could not be read now, so the movements are not shown.')) if v.get('unread')
                  else rows or self._empty(t('No movements')))
         body = (f'<h1>Vault {i}{status(v["status"])}</h1>' + (f'<p class="note ok">{e(msg)}</p>' if msg else '') +
-                (f'<p class="note">{e(t("Spend signed and saved, but it could not be sent: {why}. Send it again below, or from your own node.", why=why))}</p>'
+                (f'<p class="note">{e(t("Spend signed, but it could not be sent: {why}. Send it again below, or from your own node.", why=why))}</p>'
                  if why is not None else '') +
                 f'<p class="mut">{e(status_why(v["status"]))}</p><p class="mono">{e(v["address"])}</p>'
                 f'<h2>{e(t("Movements"))}</h2><div class="list">{moves}</div>')
@@ -1444,7 +1296,7 @@ class Handler(BaseHTTPRequestHandler):
 def stop_signing(site):
     """What a stop of the page (SIGTERM, SIGHUP) does before it exits: a signing runs in a thread of a request, where
     qsb2 cannot catch the signal itself, so stop its solver here and remove the job files, which hold a vault's
-    secrets. Finding the solver needs Linux (/proc); elsewhere the files go at the next start (Wallet.clean_jobs)."""
+    secrets. Finding the solver needs Linux (/proc); elsewhere the files go at the next start (JobFolder.clean)."""
     kids = set()
     for task in glob.glob('/proc/self/task/*/children'):
         try:
@@ -1460,13 +1312,8 @@ def stop_signing(site):
             with contextlib.suppress(OSError):
                 os.kill(pid, signal.SIGTERM)
     for a in site.apps.values():
-        try:
-            open_now = list(a.wallets)
-        except RuntimeError:                # a request opened one at that very moment: the line below cleans
-            open_now = []                   # what is not being signed, and the next start the rest
-        for w in open_now:
-            w.clean_jobs(force=True)
-        a.store.clean_jobs()
+        a.jobs.stop()
+        a.jobs.clean()
 
 
 LOOPBACK = ('127.0.0.1', 'localhost')
@@ -1495,7 +1342,7 @@ def start(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', al
     browser writes in its address bar (all others are refused); the first goes in the URL, written to url_file.
     listen: an address other than this machine's own only with allow_remote: the page is plain HTTP, and its cookie
     and the 12 words typed in it would cross the network in clear. jobs: a folder in memory for the solver's job files
-    (FileStore)."""
+    (JobFolder)."""
     if ':' in listen:
         raise SystemExit(f'listen = {listen}: the page listens on IPv4 only (127.0.0.1 by default)')
     if listen not in LOOPBACK and not allow_remote:
@@ -1516,13 +1363,19 @@ def start(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', al
     for path in old:
         if os.path.abspath(path) != os.path.abspath(url_file) and os.path.exists(path):
             os.remove(path)
+    for a in site.apps.values():
+        if a.old:
+            print(f'{a.dir} holds the files of a wallet of 0.9.2 or before ({", ".join(a.old)}). This version keeps no '
+                  f'wallet and does not read them: its 12 words open it, from the chain. Once its spends are '
+                  f'confirmed, they can go' + ('; erase seed.json in any case: it holds the 12 words' if 'seed.json' in a.old
+                                              else ''), file=sys.stderr)
     return site, httpd
 
 
 def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', allow_remote=False, jobs=None):
     """The page, until it is stopped (start says what each argument is)."""
     site, httpd = start(wallets, port, url_file, listen, hosts, lang, allow_remote, jobs)
-    nets = ', '.join(f'{a.network} ({"a wallet" if a.exists() else "no wallet yet"})' for a in site.apps.values())
+    nets = ', '.join(a.network for a in site.apps.values())
     print(f'listening on {listen}:{port} for {nets}; the address with its token is in {url_file} (each one works once)',
           flush=True)
 

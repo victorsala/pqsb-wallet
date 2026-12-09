@@ -1,19 +1,19 @@
-"""Where the wallet keeps its files, which node it reads and how its page is served.
+"""Where the wallet keeps the few files it has (no wallet among them), which node it reads and how its page is served.
 
 Each setting comes from the first of: an environment variable; the file named by PQSBW_CONFIG, or else
 ~/.config/pqsbw/config.toml if there is one; a default for a machine that runs its own node with tools/regtest.sh
 (regtest), or reads the chain from a public Esplora server (signet: mempool.space; mainnet: Blockstream's). In the
 file, the settings of one network go in a table of its name:
 
-    data = "/srv/pqsbw"                       # PQSBW_DATA: each network's wallet in a folder of its name
+    data = "/srv/pqsbw"                       # PQSBW_DATA: a folder for each network, of its name (no wallet in it)
     networks = ["signet", "mainnet"]          # PQSBW_NETWORKS, comma separated: the networks the page offers
     lang = "en"                               # PQSBW_LANG: en or ca, until the visitor picks one on the page
     listen = "127.0.0.1"                      # PQSBW_LISTEN: the address the page listens on
     allow_remote = false                      # PQSBW_ALLOW_REMOTE: true to listen elsewhere (see web.serve)
     pqsb = "/opt/PQSB/pqai-btc-everything/implementation-app"     # PQSB_APP: Espresso's PQSB code
-    jobs = "/run/pqsbw-jobs"                  # PQSBW_JOBS: a folder in memory (a tmpfs) for the solver's job files,
-                                              # which hold a vault's secrets while it signs; by default, in the wallet's
-                                              # folder. Each wallet gets a folder of its own in it, of its user only
+    jobs = "/run/pqsbw-jobs"                  # PQSBW_JOBS: a folder in memory (a tmpfs), of this user only, for the
+                                              # solver's job files, which hold a vault's secrets while it signs; by
+                                              # default jobs/ in the network's folder. Each signing gets its own in it
 
     [signet]
     chain = "esplora"                         # PQSBW_CHAIN: where it reads the chain, esplora or bitcoind (pqsbw/chain.py)
@@ -27,8 +27,8 @@ file, the settings of one network go in a table of its name:
 
 The page offers the networks of `networks` (by default only the one of --network, or PQSBW_NETWORK), on one port, and
 opens on the one of --network; port and hosts may also go at the top of the file. The environment applies to the
-network the command runs on. A wallet's own folder can hold a config.json with its chain
-settings (written by Preferences on the page, or by init --esplora / --rpc), which win over all of these for it.
+network the command runs on. A network's folder can hold a config.json with its chain settings (written by
+Preferences on the page), which win over all of these for that network.
 """
 import os
 import tomllib

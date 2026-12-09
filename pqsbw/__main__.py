@@ -1,4 +1,8 @@
-"""python3 -m pqsbw COMMAND: the wallet from the command line. `python3 -m pqsbw -h` lists the commands."""
+"""python3 -m pqsbw COMMAND: the wallet from the command line. `python3 -m pqsbw -h` lists the commands.
+
+Nothing of a wallet is kept between two commands: each one that needs a vault asks for the 12 words and reads the
+wallet from the chain again (--birth: from which block). So `send` signs and sends at once: a spend signed and not
+sent would be gone when the command ends."""
 import argparse
 import getpass
 import json
@@ -6,11 +10,10 @@ import os
 import sys
 
 from . import VERSION, bip39
-from .chain import Bitcoind, ChainError, Esplora, connect, default_source, network_of
+from .chain import Bitcoind, ChainError, connect, default_source
 from .config import NETWORKS, TEST_NETWORKS, Config, ConfigError
-from .core.store import write_private
-from .wallet import (HIGH_FEE_RATE, HIGH_FEE_SHARE, HIGH_FEE_TIMES, Wallet, WalletError, payments_of,
-                     plan_id)
+from .core.store import JobFolder, write_private
+from .wallet import HIGH_FEE_RATE, HIGH_FEE_SHARE, HIGH_FEE_TIMES, Wallet, WalletError, payments_of, plan_id
 
 
 def _datadir(a):
@@ -18,7 +21,8 @@ def _datadir(a):
 
 
 def _node(datadir, network):
-    """The chain source of the wallet's own config.json, if it names one, else the one of pqsbw/config.py."""
+    """The chain source of the folder's config.json (the page's Preferences writes it), if it names one, else the one
+    of pqsbw/config.py."""
     return connect(network, datadir)
 
 
@@ -27,45 +31,32 @@ def _words():
     return getpass.getpass('12 words: ') if sys.stdin.isatty() else sys.stdin.readline()
 
 
-def _wallet(a, words=True):
-    """The wallet of the command; words=False for what needs no vault (the hex of a spend signed already, sending it)."""
-    d = _datadir(a)
-    return Wallet(d, _node(d, a.network), _words() if words else None, Config(a.network).jobs)
+def _wallet(a):
+    """The wallet of the words typed, its coins read from block --birth on (by default, the first the chain source
+    has)."""
+    d, c = _datadir(a), Config(a.network)
+    node = _node(d, a.network)
+    jobs = JobFolder(c.jobs) if c.jobs else JobFolder(os.path.join(d, 'jobs'), made=True)
+    jobs.clean()                                # job files a signing left when its command died
+    return Wallet(a.network, node, _words(), node.first_block() if a.birth is None else a.birth, jobs)
 
 
 def sats(v):
     return f'{v:,}'.replace(',', '.')
 
 
-def cmd_init(a):
-    d = _datadir(a)
-    c = Config(a.network)
-    named = (Esplora(a.esplora, a.network) if a.esplora else
-             Bitcoind(a.rpc or c.rpc, cookie=a.cookie or c.cookie) if a.rpc or a.cookie else None)
-    if named is not None:                       # a source on another chain (mainnet for signet, say) is of no use
-        on = network_of(named)
-        if on != a.network:
-            raise ChainError(f'{named.describe()} is on {on or "another chain"}, not on {a.network}')
-    if a.restore:
-        phrase = _words()
-        birth = a.birth or 0                    # from the first block, unless you know when it was made
-    else:
-        phrase = bip39.new_phrase()
-        node = named or _node(d, a.network)
-        birth = a.birth if a.birth is not None else node.tip()
-    Wallet.create(d, a.network, phrase, birth=birth, restore=a.restore)
-    own = ({'chain': 'esplora', 'esplora': a.esplora, 'esplora_mine': a.esplora_mine} if a.esplora else
-           dict({k: v for k, v in (('rpc', a.rpc), ('cookie', a.cookie)) if v}, chain='bitcoind') if a.rpc or a.cookie else None)
-    if own:
-        write_private(os.path.join(d, 'config.json'), json.dumps(own) + '\n')
-    print(f'wallet made in {d} ({a.network}), its coins read from block {birth:,}')
+def cmd_new(a):
+    """New 12 words, and the block their wallet starts at. Nothing is kept: write both down."""
+    birth = _node(_datadir(a), a.network).tip()
+    phrase = bip39.new_phrase()
     if a.network not in TEST_NETWORKS:
         print('mainnet: real bitcoin, and this wallet has not been audited. Put in only what you can afford to lose.',
               file=sys.stderr)
-    print('the words are not kept: every command that needs a vault asks for them', file=sys.stderr)
-    if not a.restore:
-        print('the 12 words' + (' (a test network):' if a.network in TEST_NETWORKS else ' (write them down by hand):'),
-              bip39.normalize(phrase))
+    print('nothing is kept: every command that needs a vault asks for the words. Give it --birth '
+          f'{birth} too, and it reads the chain from there, faster', file=sys.stderr)
+    print('the 12 words' + (' (a test network):' if a.network in TEST_NETWORKS else ' (write them down by hand):'),
+          bip39.normalize(phrase))
+    print(f'its first block: {birth}')
 
 
 def cmd_scan(a):
@@ -81,8 +72,12 @@ def cmd_scan(a):
 
 
 def cmd_receive(a):
-    i, addr = _wallet(a).receive(new=a.new)
-    print(f'vault {i}: {addr}')
+    """The first vault that never got anything; with --count, that many, each a new one."""
+    w = _wallet(a)
+    w.scan()
+    for k in range(max(1, a.count)):
+        i, addr = w.receive(new=k > 0)
+        print(f'vault {i}: {addr}')
 
 
 def cmd_show(a):
@@ -129,23 +124,24 @@ def cmd_send(a):
         if not ok:
             sys.exit('not signed: a high fee takes --high-fee-ok, or a yes')
     if not a.yes:
-        if input('sign it? a vault is signed once, ever [y/N] ').strip().lower() not in yes:
+        what = 'sign it?' if a.no_send else 'sign and send it?'
+        if input(f'{what} a vault is signed once [y/N] ').strip().lower() not in yes:
             sys.exit('not signed')
     r = w.spend(a.vault, pays, p['fee_rate'], log=print, expect=plan_id(p), high_fee_ok=ok)
-    print(f"signed {r['txid']}: {r['vsize']:,} vB, {r['tries']:,} tries in {r['seconds']} s; written to vaults/{a.vault}.json")
+    print(f"signed {r['txid']}: {r['vsize']:,} vB, {r['tries']:,} tries in {r['seconds']} s")
     if r['change_vault'] is not None:
         print(f"change: {sats(r['change'])} sats to vault {r['change_vault']}, {w.address(r['change_vault'])}")
-
-
-def cmd_hex(a):
-    r = _wallet(a, words=False).record(a.vault)
-    if not r:
-        sys.exit(f'vault {a.vault} has no signed spend')
-    print(r['hex'])
-
-
-def cmd_broadcast(a):
-    print('broadcast', _wallet(a, words=False).broadcast(a.vault))
+    if a.no_send:
+        print(r['hex'])
+        print('not sent: the hex above is the spend, to send from a node of your own. It is kept nowhere',
+              file=sys.stderr)
+        return
+    try:
+        print('broadcast', w.broadcast(a.vault))
+    except (ChainError, WalletError) as x:
+        print(r['hex'])
+        sys.exit(f'error: signed, but it could not be sent ({x}). The hex above is the spend: send it from a node of '
+                 'your own, as it is kept nowhere')
 
 
 def cmd_lock_json(a):
@@ -200,27 +196,24 @@ def cmd_dev(a):
 def main():
     p = argparse.ArgumentParser(prog='pqsbw', description=f'a PQSB wallet, {VERSION}')
     p.add_argument('--network', default=os.environ.get('PQSBW_NETWORK', 'regtest'), choices=NETWORKS)
-    p.add_argument('--datadir')
+    p.add_argument('--datadir', help='the folder of the chain server picked (config.json) and of the solver\'s job files')
+    p.add_argument('--birth', type=int, help='the first block to read: the one `new` gave (by default, the first the '
+                                             'chain source has)')
     sub = p.add_subparsers(dest='cmd', required=True)
-    s = sub.add_parser('init', help='make a wallet: new 12 words, or --restore yours')
-    s.add_argument('--restore', action='store_true')
-    s.add_argument('--rpc'); s.add_argument('--cookie'); s.add_argument('--esplora', help='read the chain from this Esplora server')
-    s.add_argument('--esplora-mine', action='store_true',
-                   help='the Esplora server is your own: believe it alone (else the default servers are asked too before signing)')
-    s.add_argument('--birth', type=int, help='the first block to read (new words: the tip now; restored: 0)')
-    s.set_defaults(f=cmd_init)
+    s = sub.add_parser('new', help='new 12 words, and the block their wallet starts at; nothing is kept')
+    s.set_defaults(f=cmd_new)
     s = sub.add_parser('scan', help='every vault, its coins and its status')
     s.add_argument('--deep', action='store_true', help='look RESTORE_GAP vaults past the last one used, not GAP')
     s.set_defaults(f=cmd_scan)
-    s = sub.add_parser('receive', help='an address to be paid at'); s.add_argument('--new', action='store_true'); s.set_defaults(f=cmd_receive)
+    s = sub.add_parser('receive', help='an address to be paid at: the first vault that never got anything')
+    s.add_argument('--count', type=int, default=1, help='that many addresses, each a new one'); s.set_defaults(f=cmd_receive)
     s = sub.add_parser('show', help='one vault'); s.add_argument('vault', type=int); s.set_defaults(f=cmd_show)
-    s = sub.add_parser('send', help='sign the one spend of a vault: send N ADDRESS SATS [ADDRESS SATS ...]')
+    s = sub.add_parser('send', help='sign the one spend of a vault, and send it: send N ADDRESS SATS [ADDRESS SATS ...]')
     s.add_argument('vault', type=int); s.add_argument('pays', nargs='+', help='ADDRESS SATS pairs; SATS all takes what is left')
     s.add_argument('--fee-rate', type=float); s.add_argument('--yes', action='store_true')
     s.add_argument('--high-fee-ok', action='store_true', help='sign even with a high fee (see plan)')
+    s.add_argument('--no-send', action='store_true', help='print its hex instead, to send from a node of your own')
     s.set_defaults(f=cmd_send)
-    s = sub.add_parser('hex', help='the signed spend of a vault, as hex'); s.add_argument('vault', type=int); s.set_defaults(f=cmd_hex)
-    s = sub.add_parser('broadcast', help='send it through the chain source'); s.add_argument('vault', type=int); s.set_defaults(f=cmd_broadcast)
     s = sub.add_parser('lock-json', help="a vault as PQSB's lock.json, written 600")
     s.add_argument('vault', type=int); s.add_argument('out'); s.set_defaults(f=cmd_lock_json)
     s = sub.add_parser('serve', help='the web page'); s.add_argument('--port', type=int); s.set_defaults(f=cmd_serve)

@@ -1,8 +1,10 @@
 """The wallet: vaults from 12 words, their coins from the chain, and one spend per vault.
 
-Its files, in its data directory, are those of pqsbw/core/store.py (FileStore): wallet.json, the state, and the
-record of each spend, written before it is shown. The 12 words are not among them: they are typed to open the wallet,
-and kept only in the memory of what opened it.
+Nothing of it is on any disk. It opens from its 12 words, typed, and rebuilds itself from the chain: its vaults,
+their coins, and its spends (only the words can sign a vault, so every spend of one is its own). While it is open it
+remembers, in memory (pqsbw/core/store.py, MemoryStore), the addresses it handed out and the spends it signed, each
+before it is shown; all of that goes with it. A spend signed and never confirmed is then forgotten: if it never
+reaches the chain, the vault looks unspent, and it is signed again.
 """
 import contextlib
 import hashlib
@@ -15,7 +17,7 @@ import time
 from . import bip39, derive
 from .chain import ChainError, sources, witnesses
 from .core.errors import WalletError
-from .core.store import FileStore
+from .core.store import MemoryStore
 
 from .config import NETWORKS, qsb2_network
 from qsb2 import check, model, p2wsh_tags, solver           # noqa: E402  (pqsbw puts PQSB on the path)
@@ -25,7 +27,6 @@ GAP = 20                    # unused vaults scanned past the last one used or ha
 RESTORE_GAP = 100           # the same, at the first scan after an import and when asked to look further
 CHANGE_VBYTES = 43          # one P2WSH output: 8 bytes of value, 1 of length, 34 of script
 FALLBACK_FEE_RATE = {'regtest': 2.0, 'signet': 1.0}   # sat/vB when a test node has no estimate
-SETTLED = {'mainnet': 6}    # confirmations before a spend counts as done for closing the wallet; 1 on the test networks
 LEAST_RATE = 1                  # sat/vB: change that could not pay its own spend even at this rate goes to the fee
 HIGH_FEE_SHARE = 0.25       # a fee above a quarter of what leaves the wallet,
 HIGH_FEE_TIMES = 10         # a rate above ten times the chain source's estimate,
@@ -43,8 +44,8 @@ class Unpaid(WalletError):
 
 
 def words_check(seed):
-    """What wallet.json keeps to know that the words typed are this wallet's: a hash of their seed. Twelve words hold
-    128 bits, out of reach of any search, and the vaults on the chain would confirm a guess as well."""
+    """A name for the wallet of a seed, which is not the words: a hash of the seed. The page shares one open wallet
+    among the sessions that typed the same words (web.App.open)."""
     return hashlib.sha256(b'pqsbw words check\0' + seed).hexdigest()[:16]
 
 
@@ -65,64 +66,29 @@ def paid(rec):
 
 
 class Wallet:
-    def __init__(self, datadir, node, phrase=None, jobs=None):
-        """The wallet of datadir. phrase: its 12 words, typed; without them it reads its files and sends a spend
-        signed already, and refuses whatever needs a vault (an address, a scan, a signature). A folder of 0.8.9 or
-        before still holds the words, in seed.json: once they are typed right, wallet.json takes its place and
-        seed.json is erased. jobs: a folder in memory for the solver's job files (FileStore)."""
-        self.dir, self.node = datadir, node
-        self.store = FileStore(datadir, jobs)
-        pub, old = self.store.public(), self.store.seed()
-        d = pub or old
-        if not d:
-            raise WalletError(f'no wallet in {datadir}: run init first')
-        if d.get('scheme') != derive.SCHEME:
-            raise WalletError(f"{datadir}: a wallet of {d.get('scheme')}, not {derive.SCHEME}")
-        self.network = d['network']
-        if self.network not in NETWORKS:
-            raise WalletError(f'{datadir} holds a wallet for {self.network}: this version runs on '
-                              f'{", ".join(NETWORKS)} only')
-        self.birth = d.get('birth', 0)          # the first block that can hold its coins
-        self._seed = self._words = None         # with the words only
+    def __init__(self, network, node, phrase, birth=0, jobs=None):
+        """The wallet of these 12 words on network, its coins read from block `birth` on (0: every block the chain
+        source has). ValueError if they are not 12 words of BIP39 with their checksum. jobs: the JobFolder
+        (pqsbw/core/store.py) for the solver's job files; without it nothing is signed."""
+        if network not in NETWORKS:
+            raise WalletError(f'this version runs on {", ".join(NETWORKS)} only, not {network}')
+        phrase = bip39.check(phrase)            # ValueError: not 12 words of BIP39, or a wrong checksum
+        self.network, self.node, self.jobs = network, node, jobs
+        self.birth = max(0, int(birth))         # the first block that can hold its coins
+        self.store = MemoryStore()
+        self._seed, self._words = bip39.seed(phrase), phrase.split()
+        self.check = words_check(self._seed)
         self._locks = {}
         self.last = None                        # the last scan
         self._signing = set()                   # the vaults this process is signing now
-        self.clean_jobs()
-        if phrase is not None:
-            self._open(phrase, pub, old)
 
-    def _open(self, phrase, pub, old):
-        phrase = bip39.check(phrase)            # ValueError: not 12 words of BIP39, or a wrong checksum
-        if old and old.get('passphrase'):       # it would open with another seed, and the passphrase go with seed.json
-            raise WalletError('a wallet with a BIP39 passphrase, which this version does not open: version 0.8.9 opens '
-                              'it, to send its money to a new wallet')
-        seed = bip39.seed(phrase)
-        right = (hmac.compare_digest(words_check(seed), str(pub.get('check', ''))) if pub else
-                 hmac.compare_digest(phrase.encode(), bip39.normalize(str(old.get('phrase', ''))).encode()))
-        if not right:
-            raise WalletError('those are not the 12 words of this wallet')
-        if pub and old and not hmac.compare_digest(phrase.encode(), bip39.normalize(str(old.get('phrase', ''))).encode()):
-            raise WalletError('this folder holds two wallets: wallet.json, of these words, and a seed.json of 0.8.9 or '
-                              'before with other words. Nothing was changed: move seed.json away, and keep its words')
-        if old:                                 # up to 0.8.9 the words were on the disk: they leave it now
-            self.store.migrate(pub or dict({k: v for k, v in old.items() if k != 'phrase'}, check=words_check(seed)))
-        self._seed, self._words = seed, phrase.split()
-
-    @property
-    def opened(self):
-        """Whether it has its words: what needs a vault works."""
-        return self._seed is not None
-
-    @staticmethod
-    def create(datadir, network, phrase, birth=0, restore=False):
-        """A wallet in datadir, from its words, which are not kept: wallet.json holds only a check of them (Wallet then
-        opens it with them). restore: the words of a wallet used before, so its first scan takes every spend already
-        on the chain as its own (only the words can sign a vault)."""
-        if network not in NETWORKS:
-            raise WalletError(f'this version runs on {", ".join(NETWORKS)} only, not {network}')
-        d = dict(scheme=derive.SCHEME, network=network, birth=int(birth), created=int(time.time()),
-                 check=words_check(bip39.seed(phrase)))
-        FileStore(datadir).create(d, dict(issued=0, adopt=True) if restore else dict(issued=0))
+    def read_from(self, birth):
+        """Read the chain from block `birth` on, if that is earlier than now: another session typed the same words with
+        an earlier block. Its spends found there are taken as its own, as at opening."""
+        if int(birth) < self.birth:
+            self.birth = max(0, int(birth))
+            self.store.update_state(lambda st: st.update(adopt=True))
+            self.last = None
 
     def check_words(self, typed):
         """Whether typed, {position (from 0): word}, are those words of this wallet: three, say, to confirm a spend.
@@ -134,82 +100,9 @@ class Wallet:
             ok &= bool(right) & hmac.compare_digest(bip39.normalize(str(w)).encode(), right.encode())
         return ok
 
-    def _same_wallet(self):
-        """Before what writes to the folder: it still holds the wallet of these words. Another process (the command
-        line) may have closed it, and put another wallet there, since this one was opened."""
-        if self._seed is not None and not hmac.compare_digest(str((self.store.public() or {}).get('check', '')),
-                                                              words_check(self._seed)):
-            raise WalletError('this wallet was closed, or another took its place, since it was opened: open it again')
-
-    def unsettled(self, s=None):
-        """The vaults whose spend this copy signed but the chain does not hold firmly yet, as two lists of indexes:
-        signed and not on the chain, and on it with fewer confirmations than SETTLED asks. A restore knows only what the
-        chain shows: a spend that dropped out of the mempool would leave its vault looking unspent, to be signed a
-        second time. s: a scan already made."""
-        s = s or self.scan()
-        need = SETTLED.get(self.network, 1)
-        signed, waiting = [], []
-        for v in s['vaults']:
-            rec = v['record']
-            if not rec:
-                continue
-            c = next((c for c in v['coins'] if (c['txid'], c['vout']) == (rec['coin']['txid'], rec['coin']['vout'])), None)
-            if c is None or not c['spent_by']:
-                signed.append(v['index'])
-            elif c['spent_height'] is None or s['tip'] - c['spent_height'] + 1 < need:
-                waiting.append(v['index'])
-        return signed, waiting
-
-    def forget(self):
-        """Take this wallet off this machine: its spend records, its state and, last, wallet.json. The coins stay on
-        the chain and come back with the words. Refused while a spend is signed and not sent, or sent and not confirmed
-        (unsettled): no restore could know about it, and its vault would be signed a second time, which shows more of
-        its secrets."""
-        signed, waiting = self.unsettled()
-        if signed:
-            raise WalletError('signed and not sent: vault ' + ', '.join(map(str, signed)))
-        if waiting:
-            need = SETTLED.get(self.network, 1)
-            raise WalletError('sent but not confirmed yet' + (f' ({need} confirmations)' if need > 1 else '') +
-                              ': vault ' + ', '.join(map(str, waiting)))
-        self._settled_everywhere()
-        self.clean_jobs()                   # job files a dead signing left: they hold a vault's secrets
-        self.store.update_state(lambda st: st.update(adopt=True))      # a crash from here on leaves a wallet that
-        self.store.wipe()                                               # adopts the chain's spends again
-        self._seed, self._words, self._locks, self.last = None, None, {}, None
-
-    def _settled_everywhere(self):
-        """Every server asked before signing (chain.witnesses) must show each spend this copy signed with the
-        confirmations SETTLED asks, before the wallet closes: one server that lies or follows a branch about to be
-        dropped is not enough to erase the record that keeps a vault from being signed twice."""
-        need = SETTLED.get(self.network, 1)
-        records = {i: r for i, r in self._records().items() if r}
-        if not records:
-            return
-        spks = {i: self.spk(i) for i in records}
-        for src in witnesses(self.node, self.network):
-            try:
-                tip = src.tip()
-                h = src.history(list(spks.values()), self.birth)
-            except ChainError as e:
-                raise WalletError(f'{src.describe()} could not confirm the spends of this wallet ({e}): it was not '
-                                  f'closed. Try again in a while') from None
-            for i, r in records.items():
-                c = next((c for c in h.get(spks[i], []) if (c['txid'], c['vout']) == (r['coin']['txid'], r['coin']['vout'])), None)
-                if not c or not c['spent_by'] or c['spent_height'] is None or tip - c['spent_height'] + 1 < need:
-                    raise WalletError(f"{src.describe()} does not show the spend of vault {i} with {need} "
-                                      f"confirmation{'s' if need > 1 else ''} yet: it was not closed")
-
     # ------------------------------------------------------------ vaults
-    def clean_jobs(self, force=False):
-        """Remove the solver's job files a dead signing left (FileStore.clean_jobs); with force those this process
-        signs too: it is stopping."""
-        self.store.clean_jobs(set(self._signing) if force else ())
-
     def lock(self, i):
         if i not in self._locks:
-            if self._seed is None:
-                raise WalletError('the wallet is not open: this needs its 12 words')
             self._locks[i] = derive.vault(self._seed, self.network, i)
         return self._locks[i]
 
@@ -243,10 +136,9 @@ class Wallet:
         return self.store.update_state(up)
 
     def issue(self):
-        """Hand out the next vault: never handed out before, never paid and never signed (a wallet restored from its
-        words starts at 0 and learns the rest from the chain). Its index."""
+        """Hand out the next vault: never handed out before, never paid and never signed (a wallet starts at 0 and
+        learns the rest from the chain). Its index."""
         def take(st):
-            self._same_wallet()
             i = st['issued']
             st['issued'] = i + 1
             return i
@@ -272,9 +164,8 @@ class Wallet:
     # ------------------------------------------------------------ the chain
     def scan(self, deep=False):
         """Every vault from 0 up to GAP past the last one used or handed out, with its coins and status, the totals and
-        the history. RESTORE_GAP instead of GAP at the first scan after an import, and with deep: coins paid far past
+        the history. RESTORE_GAP instead of GAP at the first scan after it opens, and with deep: coins paid far past
         the last vault used (by a wallet that gave out more addresses than GAP in a row) show up then."""
-        self._same_wallet()                                 # it may write: the state, records rebuilt from the chain
         records = self._records()
         adopt = self._state().get('adopt', False)
         gap = RESTORE_GAP if adopt or deep else GAP
@@ -290,7 +181,7 @@ class Wallet:
                 if coins[i]:
                     used = i
             done = end
-        self._set_issued(used + 1)                         # a restored wallet: what the chain shows was handed out
+        self._set_issued(used + 1)                         # what the chain shows was handed out
         records.update(self._recover(coins, records, adopt))
         if adopt:
             self._adopted()
@@ -304,10 +195,10 @@ class Wallet:
         self.store.update_state(lambda st: st.pop('adopt', None))
 
     def _recover(self, coins, records, adopt=False):
-        """Rebuild, from the chain, the record of a spend this copy did not sign, and write it to vaults/<i>.json as a
-        record signed here would be:
-        - adopt (the first scan after the words were imported): every spend already on the chain. Only the words can
-          sign a vault, so they are all this wallet's past, sent all away or with change.
+        """Rebuild, from the chain, the record of a spend this copy did not sign, and keep it as a record signed here
+        would be:
+        - adopt (the first scan after it opens): every spend already on the chain. Only the words can sign a vault, so
+          they are all this wallet's past, sent all away or with change.
         - later: a spend whose change went to a vault of this wallet that first appeared on the chain in that very
           spend, so another copy with the words made it. One sent all away, with no change, stays 'elsewhere': this copy did
           not sign it, and nothing on the chain says another copy of yours did."""
@@ -351,7 +242,7 @@ class Wallet:
                            recovered_by='import' if adopt else 'change')
                 try:
                     self.store.add_record(i, rec)
-                except WalletError:                 # another copy wrote it meanwhile: keep that one
+                except WalletError:                 # a signing here wrote it meanwhile: keep that one
                     rec = self.record(i)
                 made[i] = rec
                 break
@@ -374,8 +265,15 @@ class Wallet:
             return None
         return tx if good else None
 
+    def _opened(self):
+        """The first scan, if the wallet has not made it yet: until it adopts the spends on the chain, a vault spent by
+        this wallet would look spent by someone else, and an address used already would look free."""
+        if self._state().get('adopt'):
+            self.scan()
+
     def vault(self, i):
         """One vault, read from the chain now."""
+        self._opened()
         tip = self.node.tip()
         return self._vault(i, self._history(i), self.record(i), tip)
 
@@ -493,6 +391,7 @@ class Wallet:
         """An address to be paid at: the first vault handed out that holds nothing, waits for nothing (no payment in
         the mempool, not the change of a spend already signed) and was never signed; or a new one, while fewer than
         GAP - 1 handed out last are unpaid (Unpaid otherwise). peek: only one handed out already, or None."""
+        self._opened()
         reserved = self._reserved()
         if not new:
             free = [i for i in range(self.issued) if i not in reserved]
@@ -636,12 +535,11 @@ class Wallet:
         return j not in self._reserved() and not self._history(j)
 
     def spend(self, i, pays, fee_rate=None, log=None, expect=None, high_fee_ok=False):
-        """Sign the one spend of vault i (pays as in plan), the change to a new vault. The spend is written to
-        vaults/<i>.json before it is returned; it is not broadcast. expect: the plan_id of the plan that was checked;
+        """Sign the one spend of vault i (pays as in plan), the change to a new vault. The spend is kept (MemoryStore)
+        before it is returned; it is not broadcast. expect: the plan_id of the plan that was checked;
         the plan made now must be the same. high_fee_ok: a yes to a high fee (plan's high_fee)."""
         lock = self.lock(i)
-        with self.store.vault_lock(i), self._signs(i):
-            self._same_wallet()
+        with self.store.vault_lock(i), self._signs(i), contextlib.ExitStack() as held:
             p = self.plan(i, pays, fee_rate)                # again under the lock: nothing signed it meanwhile
             if expect is not None and plan_id(p) != expect:
                 raise WalletError('the spend is not the one you checked: the chain or the fee changed meanwhile. '
@@ -659,7 +557,10 @@ class Wallet:
                 raise WalletError('the chain source gives a funding transaction that is not the one it names: nothing was signed')
             if coin['vout'] >= len(ftx.outputs) or ftx.outputs[coin['vout']] != (coin['value'], self.spk(i)):
                 raise WalletError('the chain source gives a funding transaction that does not pay this vault: nothing was signed')
-            jobs = self.store.jobs(i)           # before the change vault is reserved: a folder of jobs it refuses
+            if self.jobs is None:
+                raise WalletError("no folder for the solver's job files (jobs): nothing was signed")
+            jobs = held.enter_context(self.jobs.signing(i))     # before the change vault is reserved: a folder of
+                                                                # jobs it refuses stops here
             self._second_opinion(i, coin)
             pays_own = self._paid_vaults([o['to'] for o in p['payments']])         # never the change on top of one
             change_vault = self._new_vault(self._reserved() | pays_own) if p['change'] else None   # no limit: this spend pays it
@@ -689,7 +590,7 @@ class Wallet:
                        payments=pays_rec, to=pays_rec[0]['to'], amount=p['amount'], fee=p['fee'], change=p['change'],
                        change_vault=change_vault, vsize=tx.vsize(), tries=tries, seconds=round(secs, 1),
                        signed=int(time.time()), broadcast=None)
-            self.store.add_record(i, rec)          # on the disk before anyone sees it: signed once, ever
+            self.store.add_record(i, rec)          # kept before anyone sees it: signed once while the wallet is open
         return rec
 
     def _second_opinion(self, i, coin):

@@ -152,16 +152,9 @@ CA = {
     'spent by a transaction other than the one this wallet signed':
         'gastat per una transacció diferent de la que aquesta cartera va signar',
     'Spent elsewhere': 'Gastada fora',
-    'spent, after the words were imported, by a transaction this copy did not sign. If you did not make it from another '
-    'copy of the wallet, someone else has your words':
-        "gastat després d'importar les paraules per una transacció que aquesta còpia no va signar. Si no la vas fer tu "
-        "des d'una altra còpia de la cartera, algú més té les teves paraules",
     'Unused': 'Lliure',
     'never given': 'mai donada',
     # where a spend this copy did not sign comes from
-    'rebuilt from the chain when the words were imported: it was already there, and only the one with the words can '
-    'spend a vault':
-        'reconstruïda de la cadena en importar les paraules: ja hi era, i només qui té les paraules pot gastar un vault',
     'rebuilt from the chain: this copy did not sign it, but its change goes to a new vault only the one with the words '
     'knows':
         'reconstruïda de la cadena: no la va signar aquesta còpia, però el canvi va a un vault nou que només coneix qui '
@@ -179,41 +172,22 @@ CA = {
     'PQSB wallet': 'Cartera PQSB',
     'Preferences': 'Preferències',
     'Network': 'Xarxa',
-    'You logged out of this browser.': "Has tancat la sessió en aquest navegador.",
     'This page needs its address with the token.': "Aquesta pàgina necessita la seva adreça amb el token.",
-    'To open the wallet, open the address in web-url.txt, in the data folder of the server. Each one works once, and the file then holds a new one. A session ends after 12 hours unused, on logging out or when the server restarts.':
-        "Per obrir la cartera, obre l'adreça de web-url.txt, a la carpeta de dades del servidor. Cada adreça serveix un sol cop, i després el fitxer en té una de nova. Una sessió s'acaba després de 12 hores sense fer-la servir, en tancar-la o quan el servidor es reinicia.",
     'That address was used already: each one opens the page once.':
         'Aquesta adreça ja es va fer servir: cadascuna obre la pàgina un sol cop.',
     'a private test chain of this machine, with coins made on demand':
         "una cadena de proves privada d'aquesta màquina, amb monedes fetes quan cal",
     'the public test network: its coins have no value': 'la xarxa de proves pública: les seves monedes no tenen valor',
-    'a wallet': 'amb cartera',
-    'no wallet yet': 'encara sense cartera',
     'This server offers only {net}: PQSBW_NETWORKS says which networks it offers.':
         'Aquest servidor només ofereix {net}: PQSBW_NETWORKS diu quines xarxes ofereix.',
     'whole numbers: 100,000,000 make a bitcoin': 'nombres enters: 100.000.000 fan un bitcoin',
     'bitcoins, with 8 decimals': 'bitcoins, amb 8 decimals',
     'Preferences saved.': 'Preferències desades.',
     'Wallet': 'Cartera',
-    'Close the wallet: it erases it from this server (the records of its spends), once you show you have the words. '
-    'The money stays on the chain.':
-        "Tancar la cartera l'esborra d'aquest servidor (els registres de les seves despeses), un cop demostres que "
-        "tens les paraules. Els diners es queden a la cadena.",
-    'Lock it: this browser stops using the 12 words, and asks for them again. It also happens after 30 minutes unused, '
-    'and 8 hours after you typed them.':
-        "Bloqueja-la: aquest navegador deixa de fer servir les 12 paraules, i te les torna a demanar. També passa sol "
-        "després de 30 minuts sense fer-la servir, i 8 hores després d'haver-les escrit.",
-    'Lock the wallet': 'Bloqueja la cartera',
-    'Each network has its own wallet and its own words.': 'Cada xarxa té la seva cartera i les seves paraules.',
     'Language': 'Idioma',
     'Unit': 'Unitat',
     'Fees are always in sat/vB.': 'Les comissions sempre van en sat/vB.',
     'Save': 'Desa',
-    'Session': 'Sessió',
-    'Log out of this browser: the session ends on the server too. To come back, open the address in web-url.txt again.':
-        "Tanca la sessió en aquest navegador: també s'acaba al servidor. Per tornar-hi, obre un altre cop l'adreça de web-url.txt.",
-    'Log out': 'Tanca la sessió',
     'Connected: it reads the chain from {where}.': 'Connectada: ara llegeix la cadena des de: {where}.',
     'Chain server': 'Servidor de la cadena',
     'It reads the {net} chain from {where}.': 'Llegeix la cadena de {net} des de: {where}.',
@@ -276,8 +250,6 @@ CA = {
     ' and ': ' i ',
     'Sign and send ({net})': 'Signa i envia ({net})',
     'Only sign: I will send it later, or from my own node': "Només signa: l'enviaré més tard, o des del meu node",
-    'Spend signed and saved, but it could not be sent: {why}. Send it again below, or from your own node.':
-        "Despesa signada i desada, però no s'ha pogut enviar: {why}. Torna-la a enviar aquí sota, o des del teu node.",
     'Every address given so far has been paid or used. Ask for a new one.':
         "Totes les adreces donades fins ara ja han cobrat o s'han fet servir. Demana'n una de nova.",
     'No address given yet. Ask for one.': "Encara no s'ha donat cap adreça. Demana'n una.",
@@ -288,13 +260,8 @@ CA = {
         "espera que es cobri alguna de les adreces.",
     'The chain could not be read now, so the movements are not shown.':
         "Ara no s'ha pogut llegir la cadena, i no es mostren els moviments.",
-    'Sessions open now, in any browser, this one included: {n}. Logging them all out ends this one too.':
-        "Sessions obertes ara, en qualsevol navegador, aquesta inclosa: {n}. Si les tanques totes, també es tanca aquesta.",
-    'Log out every session': 'Tanca totes les sessions',
     'This wallet reads the chain from a source of your own, which sees nothing; a link to mempool.space tells mempool.space which transaction you look at.':
         "Aquesta cartera llegeix la cadena d'una font teva, que no veu res; un enllaç a mempool.space li diu quina transacció mires.",
-    'The chain server chosen in Preferences stays, for the next wallet of this network.':
-        'El servidor de la cadena triat a Preferències es queda, per a la pròxima cartera d\'aquesta xarxa.',
     'This network has no default server to ask too: the wallet believes this one alone.':
         "Aquesta xarxa no té cap servidor per defecte a qui preguntar també: la cartera es creu aquest sol.",
     'Marked as your own server: the wallet believes it alone.':
@@ -305,24 +272,10 @@ CA = {
         "la cartera està ocupada (signant?): torna-ho a provar d'aquí a una estona",
     'QR code of the address': "codi QR de l'adreça",
     # no wallet
-    'Wallet closed: it was erased from this server. The money stays on the chain and comes back if you import the '
-    'words.':
-        "Cartera tancada: s'ha esborrat d'aquest servidor. Els diners continuen a la cadena i tornen si n'importes les "
-        "paraules.",
-    'No wallet': 'Cap cartera',
-    'The node is still syncing: block {h} of {all}. Wait for it before you make or import a wallet.':
-        "El node encara s'està sincronitzant: bloc {h} de {all}. Espera't abans de crear o importar una cartera.",
     'The node is still syncing (block {h} of {all}): the balances may be behind.':
         "El node encara s'està sincronitzant (bloc {h} de {all}): els saldos poden anar endarrerits.",
-    'Every address of this wallet is a PQSB vault, and all of them come from 12 words. Make a new one or import the '
-    'words of one you have.':
-        "Cada adreça d'aquesta cartera és un vault PQSB, i tots surten de 12 paraules. Fes-ne una de nova o importa les "
-        "paraules d'una que ja tens.",
     'New wallet': 'Cartera nova',
     '12 new words to write down': '12 paraules noves per apuntar',
-    'Import words': 'Importa paraules',
-    'restore a wallet: its vaults and balances come from the chain':
-        'restaura una cartera: els vaults i els saldos surten de la cadena',
     'Word {n}': 'Paraula {n}',
     '<b>2. Check that you have them.</b> Type these three of the words you wrote down.':
         '<b>2. Comprova que les tens.</b> Escriu aquestes tres paraules de les que has apuntat.',
@@ -355,80 +308,22 @@ CA = {
         'Aquest node és podat: només guarda els blocs des del {first}. Una cartera amb diners rebuts abans necessitaria '
         'un node sense podar.',
     'From block 0 it reads everything.': 'Des del bloc 0 ho llegeix tot.',
-    'Type the 12 words of the wallet, in order. The vaults, the balances and the spends are read again from the chain.':
-        'Escriu les 12 paraules de la cartera, en ordre. Els vaults, els saldos i les despeses es tornen a llegir de la '
-        'cadena.',
     'The 12 words': 'Les 12 paraules',
     'First block to read': 'Primer bloc que cal llegir',
     'If you know the block of when you made it, put it in: reading will be faster.':
         "Si saps el bloc de quan la vas crear, posa'l: la lectura anirà més de pressa.",
-    'Restore the wallet': 'Restaura la cartera',
     'the first block must be a number between {a} and {b}': 'el primer bloc ha de ser un nombre entre {a} i {b}',
     # closing
     'Close the wallet': 'Tanca la cartera',
-    'It cannot be closed now: vault {links} has a spend signed but not sent. Only this copy knows it. If you close and '
-    'then restore, the vault could be signed again, and each signature shows more of its secrets. Send it first.':
-        'Ara no es pot tancar: el vault {links} té una despesa signada però no emesa. Només aquesta còpia la coneix. Si '
-        'tanques i després restaures, el vault es podria tornar a signar, i cada signatura en mostra més secrets. '
-        'Emet-la abans.',
-    'It cannot be closed yet: the spend of vault {links} is sent but does not have {conf} yet. If it dropped out of the '
-    'mempool after you close, a restore would see the vault unspent, and it could be signed a second time. Come back '
-    'once it is confirmed.':
-        "Encara no es pot tancar: la despesa del vault {links} s'ha emès però encara no té {conf}. Si sortís del mempool "
-        "després de tancar, una restauració veuria el vault sense gastar, i es podria signar una segona vegada. Torna "
-        "quan estigui confirmada.",
-    'It erases this wallet from this server: the records of its spends. The money does not move: it is on the chain, '
-    'and all of it comes back if you import the words.':
-        "Esborra aquesta cartera d'aquest servidor: els registres de les seves despeses. Els diners no es mouen: són a "
-        "la cadena, i tornen tots si n'importes les paraules.",
-    'Without the words you can never get it back. To confirm you have them, type three.':
-        'Sense les paraules no els podràs recuperar mai. Per confirmar que les tens, escriu-ne tres.',
-    'Erase the wallet from this server': "Esborra la cartera d'aquest servidor",
-    'I have not written them down: show them': 'No les tinc apuntades: mostra-les',
-    'A word is not the right one: nothing was erased.': "Alguna paraula no és la que toca: no s'ha esborrat res.",
-    'Write them down by hand, in order, and keep them away from the computer. Whoever has them has the money.':
-        "Apunta-les a mà, en ordre, i guarda-les fora de l'ordinador. Qui les tingui té els diners.",
     # opening the wallet with its words
-    'Open the wallet': 'Obre la cartera',
-    'Type its 12 words, by hand: do not keep them in a file to paste. This server writes them nowhere. It holds them in '
-    'memory while this browser uses the wallet, and stops using them after 30 minutes unused, 8 hours after you typed '
-    'them, when you lock it and when you log out. They leave its memory for good when the server restarts.':
-        "Escriu-ne les 12 paraules, a mà: no les guardis en cap fitxer per enganxar-les. Aquest servidor no les escriu "
-        "enlloc. Les té a la memòria mentre aquest navegador fa servir la cartera, i les deixa de fer servir després "
-        "de 30 minuts sense fer-la servir, 8 hores després d'haver-les escrit, quan la bloqueges i quan tanques la "
-        "sessió. Surten del tot de la seva memòria quan el servidor es reinicia.",
-    'This wallet comes from an earlier version, which kept its 12 words on this server. Once you type them here, that '
-    'copy is erased from this disk (not from backups of it): from then on only you have them. Type them from your '
-    'paper, not from the screen: that also proves the paper is right.':
-        "Aquesta cartera ve d'una versió anterior, que en guardava les 12 paraules en aquest servidor. Quan les "
-        "escriguis aquí, aquesta còpia s'esborrarà d'aquest disc (no de les còpies de seguretat que en tinguis): a "
-        "partir d'aleshores només les tindràs tu. Escriu-les des del paper, no des de la pantalla: així també "
-        "comproves que el paper és bo.",
     'Open': 'Obre',
-    'those are not the 12 words of this wallet': "aquestes no són les 12 paraules d'aquesta cartera",
-    'Wallet locked: this browser no longer uses its words.':
-        'Cartera bloquejada: aquest navegador ja no en fa servir les paraules.',
     'Words typed wrong {n} times in a row: this browser dropped the wallet. To open it again, type its 12 words.':
         "Paraules equivocades {n} vegades seguides: aquest navegador ha deixat la cartera. Per tornar-la a obrir, "
         "escriu-ne les 12 paraules.",
-    'this folder holds two wallets: wallet.json, of these words, and a seed.json of 0.8.9 or before with other words. '
-    'Nothing was changed: move seed.json away, and keep its words':
-        "aquesta carpeta té dues carteres: wallet.json, d'aquestes paraules, i un seed.json de la 0.8.9 o d'abans amb "
-        "unes altres paraules. No s'ha canviat res: treu seed.json d'aquí, i guarda'n les paraules",
-    'a wallet with a BIP39 passphrase, which this version does not open: version 0.8.9 opens it, to send its money to '
-    'a new wallet':
-        "una cartera amb contrasenya BIP39, que aquesta versió no obre: la 0.8.9 l'obre, per enviar-ne els diners a una "
-        "cartera nova",
-    'Lock': 'Bloqueja',
     'To sign, type these three of your 12 words.': 'Per signar, escriu aquestes tres de les teves 12 paraules.',
     'A word is not the right one: nothing was signed.': "Alguna paraula no és la que toca: no s'ha signat res.",
-    'A word is not the right one: nothing changed.': "Alguna paraula no és la que toca: no s'ha canviat res.",
-    'To change it, open the wallet with its 12 words first.': 'Per canviar-lo, primer obre la cartera amb les 12 paraules.',
-    'To change it, type these three of your 12 words.': 'Per canviar-lo, escriu aquestes tres de les teves 12 paraules.',
     # home
     'Wallet created. You can receive now.': 'Cartera creada. Ja pots rebre.',
-    'Wallet restored from the words: the vaults, the balances and the spends come from the chain.':
-        'Cartera restaurada a partir de les paraules: els vaults, els saldos i les despeses surten de la cadena.',
     '{n} signed spend': '{n} despesa signada',
     '{n} signed spends': '{n} despeses signades',
     '{what} not sent: see the <a href="/history">history</a>.':
@@ -503,17 +398,12 @@ CA = {
     'the money stays in the vault but you cannot make any other.':
         "Un vault es signa <b>un sol cop</b>. Un cop signada, aquesta despesa és l'única que tindrà: si no l'emets, els "
         "diners es queden al vault però no en podràs fer cap altra.",
-    'Sign': 'Signa',
     'Edit again': 'Torna a editar',
     # vaults
     'With a balance': 'Amb saldo',
     'All': 'Tots',
     '{given}, {n} with a balance, {x} among them all.': '{given}, {n} amb saldo, {x} entre tots.',
     'No vault with a balance': 'Cap vault amb saldo',
-    '<b>Changed your mind?</b> You can leave it unsent: the coins stay in this vault, safe. But this vault cannot make any other spend, as a second signature would reveal more of its secrets. Only sending this one moves them.':
-        '<b>Has canviat d\'idea?</b> Pots no enviar-la: les monedes es queden en aquest vault, segures. Però aquest '
-        'vault no pot fer cap altra despesa, perquè una segona signatura en revelaria més secrets. Només les pots moure '
-        'enviant aquesta.',
     'A vault is used once. Give out only the addresses of vaults ready to receive: a spent vault never receives or pays again.':
         'Un vault es fa servir un sol cop. Dona només les adreces dels vaults a punt per rebre: un vault gastat no torna a '
         'rebre ni a pagar mai més.',
@@ -523,7 +413,6 @@ CA = {
     'Input': 'Entrada',
     'Output': 'Sortida',
     'Unknown output': 'Sortida desconeguda',
-    'Spend signed and saved. You can send it now.': 'Despesa signada i desada. Ara la pots emetre.',
     'Spend sent: it is in the mempool now.': 'Despesa emesa: ja és al mempool.',
     'Movements': 'Moviments',
     'No movements': 'Cap moviment',
@@ -583,4 +472,37 @@ CA = {
     'one click selects it whole': 'un clic la selecciona sencera',
     'State:': 'Estat:',
     'balance {x}': 'saldo {x}',
+    # 0.10.0: no wallet on the server
+    'Close':
+        'Tanca',
+    'Open a wallet':
+        'Obre una cartera',
+    'The same words open another wallet on each network.':
+        'Les mateixes paraules obren una cartera diferent a cada xarxa.',
+    'Changing the network closes the wallet.':
+        'Canviar de xarxa tanca la cartera.',
+    'It is the server of this page, for every wallet of {net}: whoever has a session can change it.':
+        "És el servidor d'aquesta pàgina, per a totes les carteres de {net}: qualsevol que hi hagi entrat el pot canviar.",
+    'Spend signed, but it could not be sent: {why}. Send it again below, or from your own node.':
+        "Despesa signada, però no s'ha pogut enviar: {why}. Torna-la a enviar aquí sota, o des del teu node.",
+    'Spend signed. You can send it now.':
+        'Despesa signada. Ara la pots emetre.',
+    'The node is still syncing: block {h} of {all}. Wait for it before you open a wallet.':
+        "El node encara s'està sincronitzant: bloc {h} de {all}. Espera't abans d'obrir una cartera.",
+    'This browser forgets everything. To come back, type the 12 words, or make a new wallet.':
+        'Aquest navegador ho oblida tot. Per tornar-hi, escriu les 12 paraules, o fes una cartera nova.',
+    'To come in, open the address in web-url.txt, in the data folder of the server. Each one works once, and the file then holds a new one. Coming in forgets everything before: one browser is in at a time. A session ends after 12 hours unused, or when the server restarts.':
+        "Per entrar, obre l'adreça de web-url.txt, a la carpeta de dades del servidor. Cada adreça serveix un sol cop, i després el fitxer en té una de nova. Entrar ho oblida tot: només hi ha un navegador dins alhora. Una sessió s'acaba després de 12 hores sense fer-la servir, o quan el servidor es reinicia.",
+    'Type your 12 words, by hand. The wallet is read from the chain, and this server keeps nothing of it: it forgets it when you close it, or after 30 minutes unused.':
+        "Escriu les teves 12 paraules, a mà. La cartera es llegeix de la cadena, i aquest servidor no en guarda res: l'oblida quan la tanques, o després de 30 minuts sense fer-la servir.",
+    'Wallet closed: this browser forgot everything.':
+        'Cartera tancada: aquest navegador ho ha oblidat tot.',
+    'Write down too the block it starts at, {h}. Typing it when you open the wallet makes reading the chain faster; without it, the wallet still opens.':
+        "Apunta també el bloc on comença, el {h}. Si l'escrius quan obres la cartera, llegeix la cadena més de pressa; sense, també s'obre.",
+    'read from the chain when the wallet opened: it was already there, and only the one with the words can spend a vault':
+        'llegida de la cadena en obrir la cartera: ja hi era, i només qui té les paraules pot gastar un vault',
+    'spent, after the wallet opened, by a transaction this copy did not sign. If you did not make it from another copy of the wallet, someone else has your words':
+        "gastat, després d'obrir la cartera, per una transacció que aquesta còpia no va signar. Si no la vas fer tu des d'una altra còpia de la cartera, algú més té les teves paraules",
+    '<b>Changed your mind?</b> You can leave it unsent: the coins stay in this vault. While the wallet is open, this vault makes no other spend, as a second signature would reveal more of its secrets. But this spend is kept only while the wallet is open: leave it without sending it, and it is forgotten.':
+        "<b>Has canviat d'idea?</b> Pots no enviar-la: les monedes es queden en aquest vault. Mentre la cartera és oberta, aquest vault no fa cap altra despesa, perquè una segona signatura en revelaria més secrets. Però aquesta despesa només es guarda mentre la cartera és oberta: si la tanques sense enviar-la, s'oblida.",
 }

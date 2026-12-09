@@ -1,5 +1,34 @@
 # Changes
 
+## 0.10.0
+
+- No wallet on the server. Nothing of a wallet is kept on any disk: not the words, not a check of them, not its
+  addresses or its spends. Any 12 words open their wallet, which is read from the chain each time, lives in memory
+  while it is open and is forgotten when it closes. Nobody can take a place and lock anyone else out: there is none.
+- The page has two screens: open a wallet (its 12 words, and its first block if you have it) or make a new one; and
+  the wallet, with one "Close" button that forgets everything this browser holds and goes back to the first screen.
+  A browser has one wallet open: picking another network in Preferences closes it.
+  Lock, Import, Log out, Log out every session and erasing the wallet are gone. Closing keeps the session, so coming
+  back takes only the 12 words; a session ends after 12 hours unused or when the server restarts.
+- A new wallet shows the block it starts at, to write down with the words: typed when it opens, it reads the chain
+  faster.
+- Receive gives the first vault that never got anything. With the wallet open, more addresses are the next ones;
+  opened again, it gives again those never paid.
+- A spend signed is kept while the wallet is open (the vault is not signed twice meanwhile), and every spend on the
+  chain, the mempool included, is taken back when it opens. A spend signed and never sent is forgotten when the
+  wallet closes.
+- Coming in with the address of `web-url.txt` forgets everything before: every other session ends, with the wallet
+  it had open. One browser is in at a time.
+- The chain server picked in Preferences is the page's, for every wallet of that network, and no longer asks for
+  words: anyone with a session can change it.
+- The solver's job files: a folder for each signing (`jobs/sign-*` in the network's data folder, or under `jobs`),
+  removed after it, and when the page starts or stops if a signing died.
+- The command line keeps nothing between commands: `new` (the words and the first block), `receive [--count N]`,
+  `send` signs and sends (`--no-send` prints the hex), and a global `--birth`. `init`, `hex` and `broadcast` are gone.
+- The files of a wallet folder of 0.9.2 or before are not read, nor touched: the page warns when it starts. The
+  wallet comes back from its words. Remove those files once every spend of that wallet is confirmed, and `seed.json`
+  in any case.
+
 ## 0.9.2
 
 - `jobs` (`PQSBW_JOBS`): a folder in memory (a tmpfs, such as one under `/run`) for the solver's job files, which hold
