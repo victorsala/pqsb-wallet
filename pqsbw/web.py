@@ -848,8 +848,8 @@ class Handler(BaseHTTPRequestHandler):
         note = {'closed': f'<p class="note ok">{e(t("Wallet closed: this browser forgot everything."))}</p>',
                 'dropped': f'<p class="note">{e(t("Words typed wrong {n} times in a row: this browser dropped the wallet. To open it again, type its 12 words.", n=MISSES))}</p>'
                 }.get(done, '') + self._syncing()
-        body = (f'<h1>{e(t("No wallet open"))}</h1>{note}<p class="mut">'
-                f'{e(t("Every address of a wallet is a PQSB vault, and all of them come from 12 words. This server keeps no wallet: make a new one, or open yours with its words."))}</p>'
+        body = (f'<h1>{e(t("Welcome to the PQSB wallet"))}</h1>'
+                f'<p class="mut">{e(t("A simple Bitcoin wallet, protected against quantum computers."))}</p>{note}'
                 f'<div class="big">'
                 f'<a class="main" href="/new"><span class="ico">+</span><span class="lbl">{e(t("Create a new wallet"))}</span>'
                 f'<span class="sub">{e(t("12 new words to write down"))}</span></a>'

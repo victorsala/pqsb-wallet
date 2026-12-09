@@ -1,5 +1,9 @@
 # Changes
 
+## 0.10.2
+
+- The start page welcomes you to the PQSB wallet, in one line, above its two buttons.
+
 ## 0.10.1
 
 - With no wallet open, the page starts with two big buttons, as before 0.10.0: "Create a new wallet" and "Open a

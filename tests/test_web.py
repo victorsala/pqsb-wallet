@@ -125,7 +125,7 @@ def main():
 
         # no wallet open: two big buttons, a new wallet or one opened with its 12 words; every other page sends there
         code, _, body = c.get('/')
-        assert code == 200 and 'No wallet open' in body and re.search(r'class="main" href="/new">.*Create a new wallet', body), body
+        assert code == 200 and '<h1>Welcome to the PQSB wallet</h1>' in body and 'Every address' not in body and re.search(r'class="main" href="/new">.*Create a new wallet', body), body
         assert 'href="/open">' in body and 'Open a wallet' in body and 'action="/open"' not in body, body
         assert 'href="/close"' not in body and 'Import words' not in body, body
         assert '<html lang="en">' in body and 'href="/preferences"' in body and 'class="back"' not in body, body
