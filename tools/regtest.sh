@@ -10,7 +10,7 @@ BIN=${BITCOIN_BIN:-$(dirname "$(command -v bitcoind 2>/dev/null || echo /nowhere
 DIR=${REGTEST_DIR:-$HOME/regtest}
 UNIT=pqsbw-regtest
 need_bin() { [ -x "$BIN/bitcoind" ] || { echo "no bitcoind: put it on the PATH or set BITCOIN_BIN" >&2; exit 1; }; }
-cli() { need_bin; "$BIN/bitcoin-cli" -datadir="$DIR" -regtest "$@"; }
+cli() { need_bin; "$BIN/bitcoin-cli" -datadir="$DIR" -regtest ${REGTEST_COOKIE:+-rpccookiefile="$REGTEST_COOKIE"} "$@"; }
 has_unit() { systemctl cat "$UNIT.service" >/dev/null 2>&1; }
 
 conf() {

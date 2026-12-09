@@ -9,7 +9,7 @@ BIN=${BITCOIN_BIN:-$(dirname "$(command -v bitcoind 2>/dev/null || echo /nowhere
 DIR=${SIGNET_DIR:-$HOME/signet}
 UNIT=pqsbw-signet
 need_bin() { [ -x "$BIN/bitcoind" ] || { echo "no bitcoind: put it on the PATH or set BITCOIN_BIN" >&2; exit 1; }; }
-cli() { need_bin; "$BIN/bitcoin-cli" -datadir="$DIR" "$@"; }
+cli() { need_bin; "$BIN/bitcoin-cli" -datadir="$DIR" ${SIGNET_COOKIE:+-rpccookiefile="$SIGNET_COOKIE"} "$@"; }
 has_unit() { systemctl cat "$UNIT.service" >/dev/null 2>&1; }
 
 conf() {

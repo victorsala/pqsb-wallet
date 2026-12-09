@@ -1,5 +1,10 @@
 # Changes
 
+## 0.8.7
+
+- `tools/regtest.sh` and `tools/signet.sh` take `REGTEST_COOKIE` and `SIGNET_COOKIE`: the node's cookie where its
+  service puts it, outside its folder (for a page that runs as a user of its own and reads it through its group).
+
 ## 0.8.6
 
 Opening the page:
