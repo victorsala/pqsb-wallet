@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 from pqsbw import bip39
+from pqsbw.config import Config
 from pqsbw.wallet import Wallet
 from tests.test_format import only_names
 from tests.test_regtest import faucet, fund, mine, node
@@ -19,12 +20,12 @@ from tests.test_regtest import faucet, fund, mine, node
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def pqsbw(d, *args, words=None):
-    """python3 -m pqsbw on the regtest wallet of folder d; words: the first line of its input (none: an empty input).
-    (exit code, output, errors)."""
+def pqsbw(d, *args, words=None, env=None):
+    """python3 -m pqsbw on the regtest wallet of folder d; words: the first line of its input (none: an empty input);
+    env: more environment. (exit code, output, errors)."""
     r = subprocess.run([sys.executable, '-m', 'pqsbw', '--network', 'regtest', '--datadir', d, *args],
                        input='' if words is None else words + '\n', capture_output=True, text=True, cwd=ROOT,
-                       timeout=900)
+                       timeout=900, env=dict(os.environ, **(env or {})))
     return r.returncode, r.stdout, r.stderr
 
 
@@ -70,8 +71,16 @@ def main():
         assert code == 0 and 'protected' in out and '60.000' in out, (code, out, err)
         to = faucet('getnewaddress')
         failed(pqsbw(d, 'hex', '0'), 'has no signed spend')
-        code, out, err = pqsbw(d, 'send', '0', to, '20000', '--fee-rate', '2', '--yes', '--high-fee-ok', words=phrase)
+        send = ('send', '0', to, '20000', '--fee-rate', '2', '--yes', '--high-fee-ok')
+        issued = json.load(open(os.path.join(d, 'state.json')))['issued']
+        failed(pqsbw(d, *send, words=phrase, env={'PQSBW_JOBS': os.path.join(tmp, 'nowhere')}), 'is not there')
+        failed(pqsbw(d, 'hex', '0'), 'has no signed spend')                  # nothing signed, no change vault taken
+        assert json.load(open(os.path.join(d, 'state.json')))['issued'] == issued
+        mem = tempfile.mkdtemp(dir=tmp)                  # PQSBW_JOBS: the solver's job files there, in memory say
+        code, out, err = pqsbw(d, *send, words=phrase, env={'PQSBW_JOBS': mem})
         assert code == 0 and 'signed ' in out and 'written to vaults/0.json' in out, (code, out, err)
+        own = os.listdir(mem)
+        assert len(own) == 1 and own[0].startswith(os.path.basename(d) + '-') and not os.listdir(os.path.join(mem, own[0]))
         rec = Wallet(d, node).record(0)
         assert rec and rec['amount'] == 20_000 and not rec['broadcast'], rec
         code, out, err = pqsbw(d, 'hex', '0')
@@ -115,6 +124,24 @@ def main():
         assert code == 0 and out.startswith('vault 0: bcrt1'), (code, out, err)
         assert os.path.exists(os.path.join(o, 'wallet.json')) and not os.path.exists(os.path.join(o, 'seed.json')), os.listdir(o)
         print('a folder of 0.8.9 migrated from the command line: ok')
+
+        # jobs, the folder for the solver's job files: from the config file, and PQSBW_JOBS over it
+        conf = os.path.join(tmp, 'config.toml')
+        open(conf, 'w').write('jobs = "~/mem"\n')
+        before = dict(os.environ)
+        try:
+            os.environ.update(PQSBW_CONFIG=conf, HOME=tmp)
+            os.environ.pop('PQSBW_JOBS', None)
+            assert Config('regtest').jobs == os.path.join(tmp, 'mem')
+            os.environ['PQSBW_JOBS'] = '/run/elsewhere'
+            assert Config('regtest').jobs == '/run/elsewhere'
+            os.environ.pop('PQSBW_JOBS')
+            open(conf, 'w').write('')
+            assert Config('regtest').jobs is None
+        finally:
+            os.environ.clear()
+            os.environ.update(before)
+        print('jobs in the config: ok')
         print('all passed')
     finally:
         shutil.rmtree(tmp)

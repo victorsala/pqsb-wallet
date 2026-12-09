@@ -165,13 +165,13 @@ class App:
     """The wallet folder of one network and its chain source (pqsbw/chain.py). Its words are not here: each session
     opens the wallet with them (Site.keep). default: makes the source of the config, for Preferences to go back to;
     with none, the page cannot change the source."""
-    def __init__(self, datadir, network, node, default=None):
-        self.dir, self.network, self.node, self.default = datadir, network, node, default
-        self.store = FileStore(datadir)
+    def __init__(self, datadir, network, node, default=None, jobs=None):
+        self.dir, self.network, self.node, self.default, self.jobs = datadir, network, node, default, jobs
+        self.store = FileStore(datadir, jobs)
         self.lock = threading.Lock()
         self.wallets = weakref.WeakSet()    # the wallets open on this network now, in any session
         if self.exists():                   # a wallet of another network refused at once; job files a signing left
-            self._mine(Wallet(self.dir, self.node))         # when the page died go (Wallet.clean_jobs)
+            self._mine(Wallet(self.dir, self.node, jobs=jobs))      # when the page died go (Wallet.clean_jobs)
 
     def _mine(self, w):
         if w.network != self.network:
@@ -185,7 +185,7 @@ class App:
     def open(self, phrase):
         """The wallet of the folder, open with its words: WalletError if they are another wallet's, ValueError if they
         are not 12 words of BIP39."""
-        w = self._mine(Wallet(self.dir, self.node, phrase))
+        w = self._mine(Wallet(self.dir, self.node, phrase, self.jobs))
         self.wallets.add(w)
         return w
 
@@ -1488,13 +1488,14 @@ class Server(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
-def start(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', allow_remote=False):
+def start(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', allow_remote=False, jobs=None):
     """All serve does before it answers: the folders, the socket, and a new token in url_file, at every start (the
     sessions are in memory, and end with the run). Returns (site, server).
     wallets: [(network, folder, chain source, the config's source)], the first being the network the page opens on. hosts: the host:port the
     browser writes in its address bar (all others are refused); the first goes in the URL, written to url_file.
     listen: an address other than this machine's own only with allow_remote: the page is plain HTTP, and its cookie
-    and the 12 words typed in it would cross the network in clear."""
+    and the 12 words typed in it would cross the network in clear. jobs: a folder in memory for the solver's job files
+    (FileStore)."""
     if ':' in listen:
         raise SystemExit(f'listen = {listen}: the page listens on IPv4 only (127.0.0.1 by default)')
     if listen not in LOOPBACK and not allow_remote:
@@ -1506,7 +1507,7 @@ def start(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', al
         os.makedirs(d, mode=0o700, exist_ok=True)
     os.makedirs(os.path.dirname(os.path.abspath(url_file)), mode=0o700, exist_ok=True)
     old = [os.path.join(d, 'web-url.txt') for _, d, *_ in wallets]      # up to 0.4 each network had its own page
-    site = Site([App(d, n, node, default) for n, d, node, default in wallets], port, hosts=hosts, lang=lang,
+    site = Site([App(d, n, node, default, jobs) for n, d, node, default in wallets], port, hosts=hosts, lang=lang,
                 url_file=url_file)
     httpd = Server((listen, port), type('Handler', (Handler,), {'site': site}))
     httpd.site = site
@@ -1518,9 +1519,9 @@ def start(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', al
     return site, httpd
 
 
-def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', allow_remote=False):
+def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', allow_remote=False, jobs=None):
     """The page, until it is stopped (start says what each argument is)."""
-    site, httpd = start(wallets, port, url_file, listen, hosts, lang, allow_remote)
+    site, httpd = start(wallets, port, url_file, listen, hosts, lang, allow_remote, jobs)
     nets = ', '.join(f'{a.network} ({"a wallet" if a.exists() else "no wallet yet"})' for a in site.apps.values())
     print(f'listening on {listen}:{port} for {nets}; the address with its token is in {url_file} (each one works once)',
           flush=True)

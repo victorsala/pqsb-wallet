@@ -11,6 +11,9 @@ file, the settings of one network go in a table of its name:
     listen = "127.0.0.1"                      # PQSBW_LISTEN: the address the page listens on
     allow_remote = false                      # PQSBW_ALLOW_REMOTE: true to listen elsewhere (see web.serve)
     pqsb = "/opt/PQSB/pqai-btc-everything/implementation-app"     # PQSB_APP: Espresso's PQSB code
+    jobs = "/run/pqsbw-jobs"                  # PQSBW_JOBS: a folder in memory (a tmpfs) for the solver's job files,
+                                              # which hold a vault's secrets while it signs; by default, in the wallet's
+                                              # folder. Each wallet gets a folder of its own in it, of its user only
 
     [signet]
     chain = "esplora"                         # PQSBW_CHAIN: where it reads the chain, esplora or bitcoind (pqsbw/chain.py)
@@ -104,6 +107,8 @@ class Config:
             raise ConfigError(f'lang is {self.lang}: it can be {" or ".join(LANGS)}')
         self.listen = top('PQSBW_LISTEN', 'listen', '127.0.0.1')
         self.allow_remote = str(top('PQSBW_ALLOW_REMOTE', 'allow_remote', False)).lower() in ('true', '1', 'yes')
+        jobs = top('PQSBW_JOBS', 'jobs', None)
+        self.jobs = os.path.expanduser(jobs) if jobs else None
         self.chain = own('PQSBW_CHAIN', 'chain', DEFAULT_CHAIN[network])
         if self.chain not in CHAINS:
             raise ConfigError(f'chain is {self.chain}: it can be {" or ".join(CHAINS)}')

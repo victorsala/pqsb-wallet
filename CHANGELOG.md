@@ -1,5 +1,12 @@
 # Changes
 
+## 0.9.2
+
+- `jobs` (`PQSBW_JOBS`): a folder in memory (a tmpfs, such as one under `/run`) for the solver's job files, which hold
+  a vault's secrets while it signs, so that they never touch a disk. Each wallet gets a folder of its own there, of
+  its user alone; nothing is signed if the folder is not there, is a link, or other users can read it. Leftovers are
+  removed from both places on opening. Without it, as before: in the wallet's own folder.
+
 ## 0.9.1
 
 - Changing where a wallet reads the chain (Preferences) takes the browser that has the wallet open, and three of its

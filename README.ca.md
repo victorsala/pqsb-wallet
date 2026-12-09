@@ -146,8 +146,9 @@ La configuració (el node, la carpeta de dades, el port, l'idioma...) va per var
 
 A `$PQSBW_DATA/<xarxa>/` (carpeta 700, fitxers 600): `wallet.json` (la xarxa, el primer bloc que cal llegir i una
 comprovació de les paraules: un hash, no les paraules), `state.json` (quantes adreces s'han donat) i `vaults/N.json` (la
-despesa signada del vault N, desada abans de mostrar-la). Les paraules no es guarden enlloc: s'escriuen per obrir la
-cartera. Una carpeta de la 0.8.9 o d'abans té `seed.json`, les paraules en clar, en lloc de `wallet.json`: el primer
+despesa signada del vault N, desada abans de mostrar-la). Mentre un vault signa, els fitxers del cercador, que en tenen
+els secrets, són a `vaults/N.jobs/`, o a `PQSBW_JOBS` si hi és (una carpeta en memòria, com una de `/run`), i després
+s'esborren. Les paraules no es guarden enlloc: s'escriuen per obrir la cartera. Una carpeta de la 0.8.9 o d'abans té `seed.json`, les paraules en clar, en lloc de `wallet.json`: el primer
 cop que s'hi escriuen bé les paraules, `wallet.json` ocupa el seu lloc i `seed.json` s'esborra del disc (abans, si ho
 demanes, la pàgina te les ensenya un cop més; escriu-les des del paper, i així comproves que és bo). Una còpia de
 seguretat o una instantània de la carpeta d'abans les conserva. A `$PQSBW_DATA/`

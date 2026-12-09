@@ -9,15 +9,18 @@ Files, in the folder (700), every one written 600:
     state.lock       held while state.json changes
     vaults/<i>.json  the spend of vault i, written before it is shown: a vault is signed once, ever
     vaults/<i>.lock  held while vault i signs
-    vaults/<i>.jobs/ the solver's job files while vault i signs (they hold its secrets): removed after, and on opening
+    vaults/<i>.jobs/ the solver's job files while vault i signs (they hold its secrets): removed after, and on opening.
+                     With `jobs` (FileStore), in a folder of this wallet's own there instead: one in memory, say
 
 The 12 words are not kept: whoever uses the wallet types them. The vaults come back from them, and their coins from
 the chain.
 """
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
+import stat
 import tempfile
 
 from .errors import WalletError
@@ -82,8 +85,13 @@ def lock_file(path, wait=False):
 
 
 class FileStore:
-    def __init__(self, folder):
+    def __init__(self, folder, jobs=None):
+        """jobs: a folder for the solver's job files, which hold a vault's secrets while it signs: one in memory (a
+        tmpfs), so that they never touch a disk. This wallet gets a folder of its own in it. None: the vaults folder."""
         self.path = folder
+        self._jobs_root = jobs
+        self._jobs = jobs and os.path.join(jobs, '%s-%s' % (os.path.basename(os.path.abspath(folder)),
+                                           hashlib.sha256(os.path.realpath(folder).encode()).hexdigest()[:12]))
 
     def _p(self, *parts):
         return os.path.join(self.path, *parts)
@@ -176,28 +184,50 @@ class FileStore:
         return lock_file(self._p('vaults', f'{i}.lock'))
 
     def jobs(self, i):
-        """Where PQSB's solver keeps the job files of vault i while it signs (it adds .jobs)."""
-        return self._p('vaults', str(i))
+        """Where PQSB's solver keeps the job files of vault i while it signs (it adds .jobs): in this wallet's folder of
+        `jobs`, made if need be, or else in its vaults folder."""
+        if not self._jobs:
+            return self._p('vaults', str(i))
+        if not os.path.isdir(self._jobs_root):
+            raise WalletError(f"{self._jobs_root}, the folder for the solver's job files (jobs), is not there: "
+                              "nothing was signed")
+        try:
+            os.mkdir(self._jobs, 0o700)
+        except FileExistsError:
+            pass
+        except OSError as e:
+            raise WalletError(f"{self._jobs}, for the solver's job files, could not be made ({e.strerror}): nothing "
+                              "was signed") from None
+        st = os.lstat(self._jobs)           # not a link, nor a folder another user made or can read: they hold secrets
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+            raise WalletError(f"{self._jobs} is not a folder of this user's alone: the solver's job files, which hold "
+                              "a vault's secrets, do not go there. Nothing was signed")
+        return os.path.join(self._jobs, str(i))
 
     def clean_jobs(self, ours=()):
         """Remove the solver's job files that a signing left behind when its process died: they hold the secrets of
         their vault. Only those of vaults no one is signing now (their lock is free), and those of `ours`, the vaults
-        this process signs and is stopping. Another process's signing keeps its files."""
-        vaults = self._p('vaults')
-        for name in os.listdir(vaults) if os.path.isdir(vaults) else ():
-            d = os.path.join(vaults, name)
-            if not name.endswith('.jobs') or not name[:-5].isdigit() or not os.path.isdir(d):
-                continue
+        this process signs and is stopping. Another process's signing keeps its files. In the vaults folder and in
+        this wallet's folder of `jobs` both: a process without `jobs` may have signed there."""
+        for root in dict.fromkeys(filter(None, (self._p('vaults'), self._jobs))):
             try:
-                with contextlib.nullcontext() if int(name[:-5]) in ours else self.vault_lock(int(name[:-5])):
-                    for f in os.scandir(d):
-                        if f.name.endswith('.qsbjob') and f.is_file(follow_symlinks=False):
-                            with contextlib.suppress(FileNotFoundError):
-                                os.unlink(f.path)
-                    with contextlib.suppress(OSError):
-                        os.rmdir(d)
-            except WalletError:             # being signed now
-                pass
+                names = os.listdir(root)
+            except OSError:                 # not there (yet), or not this user's (jobs refuses to sign then)
+                continue
+            for name in names:
+                d = os.path.join(root, name)
+                if not name.endswith('.jobs') or not name[:-5].isdigit() or not os.path.isdir(d):
+                    continue
+                try:
+                    with contextlib.nullcontext() if int(name[:-5]) in ours else self.vault_lock(int(name[:-5])):
+                        for f in os.scandir(d):
+                            if f.name.endswith('.qsbjob') and f.is_file(follow_symlinks=False):
+                                with contextlib.suppress(FileNotFoundError):
+                                    os.unlink(f.path)
+                        with contextlib.suppress(OSError):
+                            os.rmdir(d)
+                except WalletError:         # being signed now
+                    pass
 
     # ------------------------------------------------------------ the end
     def wipe(self):

@@ -14,7 +14,7 @@ import time
 from pqsbw import bip39
 from pqsbw.chain import Bitcoind, ChainError, Esplora, Failover, _esplora_tx, network_of
 from pqsbw.wallet import GAP, RESTORE_GAP, SETTLED, Unpaid, Wallet, WalletError, plan_id
-from qsb2 import p2wsh_tags
+from qsb2 import p2wsh_tags, solver
 from tests.test_format import keys, raw
 from qsb2.tx import Input, Tx, parse_tx
 
@@ -520,8 +520,18 @@ def main():
         assert wi.vault(5)['status'] == 'protected' and wi.vault(5)['balance'] == 5_000_000
         refused(lambda: wi.spend(5, [(to, 1_000_000)]), 'does not show the coin of vault 5 confirmed and unspent')
         assert we.record(5) is None and we.vault(5)['status'] == 'waiting'
-        rf = Wallet(os.path.join(tmp, 'e'), Failover(node, node), words(os.path.join(tmp, 'e'))).spend(far, [(to, None)])
+        # and its job files go to the folder `jobs` names (one in memory, on a server), not to the wallet's folder
+        mem, seen, real = tempfile.mkdtemp(dir=tmp), [], solver.signing_jobs
+        solver.signing_jobs = lambda path: seen.append(path) or real(path)
+        try:
+            rf = Wallet(os.path.join(tmp, 'e'), Failover(node, node), words(os.path.join(tmp, 'e')), mem).spend(far, [(to, None)])
+        finally:
+            solver.signing_jobs = real
         assert rf['amount'] == 20_000 - rf['fee'], rf
+        own = os.listdir(mem)
+        assert len(own) == 1 and own[0].startswith('e-') and seen == [os.path.join(mem, own[0], str(far))], (own, seen)
+        assert os.listdir(os.path.join(mem, own[0])) == [] and os.stat(os.path.join(mem, own[0])).st_mode & 0o777 == 0o700
+        assert not os.path.exists(os.path.join(tmp, 'e', 'vaults', f'{far}.jobs'))
         we.broadcast(far)
         mine()
         print('a coin one server makes up is not signed: ok')
@@ -555,6 +565,23 @@ def main():
         assert not os.path.exists(left) and os.path.exists(os.path.join(busy, 'x.qsbjob'))
         Wallet(os.path.join(tmp, 'e'), node, words(os.path.join(tmp, 'e')))
         assert not os.path.exists(busy)
+        # with `jobs`, those in the wallet's folder there go too, and those of the vaults folder (a process without it)
+        mem = tempfile.mkdtemp(dir=tmp)
+        st = Wallet(os.path.join(tmp, 'e'), node, jobs=mem).store
+        sub = os.path.dirname(st.jobs(3))
+        for jd in (st.jobs(3) + '.jobs', os.path.join(tmp, 'e', 'vaults', '6.jobs')):
+            os.makedirs(jd, mode=0o700)
+            open(os.path.join(jd, 'x.qsbjob'), 'w').write('secret')
+        Wallet(os.path.join(tmp, 'e'), node, jobs=mem)
+        assert os.listdir(sub) == [] and not os.path.exists(os.path.join(tmp, 'e', 'vaults', '6.jobs'))
+        # and nothing is signed with a folder of jobs that is not there, a link, or one other users can read
+        refused(lambda: Wallet(os.path.join(tmp, 'e'), node, jobs=os.path.join(tmp, 'nowhere')).store.jobs(0), 'is not there')
+        os.chmod(sub, 0o750)
+        refused(lambda: st.jobs(0), "not a folder of this user's alone")
+        os.rmdir(sub)
+        os.symlink(mem, sub)
+        refused(lambda: st.jobs(0), "not a folder of this user's alone")
+        os.unlink(sub)
         print('job files left behind are removed on opening: ok')
 
         # a single Esplora server, not one's own, is not believed alone: the network's default servers are asked too

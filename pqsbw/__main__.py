@@ -30,7 +30,7 @@ def _words():
 def _wallet(a, words=True):
     """The wallet of the command; words=False for what needs no vault (the hex of a spend signed already, sending it)."""
     d = _datadir(a)
-    return Wallet(d, _node(d, a.network), _words() if words else None)
+    return Wallet(d, _node(d, a.network), _words() if words else None, Config(a.network).jobs)
 
 
 def sats(v):
@@ -167,7 +167,7 @@ def cmd_serve(a):
         url_file = os.path.join(c.data, 'web-url.txt')
     wallets = [(n, d, node, lambda n=n: default_source(n)) for n, d, node in wallets]
     web.serve(wallets, a.port or c.port, url_file, listen=c.listen, hosts=c.hosts, lang=c.lang,
-              allow_remote=c.allow_remote)
+              allow_remote=c.allow_remote, jobs=c.jobs)
 
 
 def cmd_url(a):

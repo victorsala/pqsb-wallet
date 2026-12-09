@@ -132,6 +132,7 @@ names), else a default. The full list is at the top of [pqsbw/config.py](pqsbw/c
 | `PQSBW_ESPLORA` | `https://mempool.space/signet/api` on signet, `https://blockstream.info/api` on mainnet | the Esplora server |
 | `PQSBW_ESPLORA_MINE` | `false` | `true` for an Esplora server of your own, believed alone; otherwise the default servers are asked too before signing |
 | `PQSBW_DATA` | `~/.local/share/pqsbw` | each network's wallet in a folder of its name |
+| `PQSBW_JOBS` | none: in the wallet's folder | a folder in memory (a tmpfs, such as one under `/run`) for the solver's job files, which hold a vault's secrets while it signs, so that they never touch a disk |
 | `PQSBW_RPC`, `PQSBW_COOKIE` | `127.0.0.1` on the network's port; `~/<network>/<network>/.cookie`, else `~/.bitcoin/<network>/.cookie` | your node, for `bitcoind`; or `PQSBW_RPC_USER` and `PQSBW_RPC_PASSWORD` |
 | `PQSBW_PORT` | 8770 regtest, 8771 signet, 8772 mainnet (the network the page opens on) | the page's port |
 | `PQSBW_LISTEN` | `127.0.0.1` | the address the page listens on |
@@ -185,8 +186,9 @@ history: `read -rs W; printf '%s\n' "$W" | python3 -m pqsbw receive; unset W`.
 
 In `$PQSBW_DATA/<network>/` (mode 700, every file 600): `wallet.json` (the network, the first block to read and a
 check of the words: a hash, not the words), `state.json` (how many addresses were given) and `vaults/N.json` (the
-signed spend of vault N, written before it is shown). The words themselves are kept nowhere: they are typed to open the
-wallet. A folder of 0.8.9 or before has `seed.json`, the words in clear, instead of `wallet.json`: the first time its
+signed spend of vault N, written before it is shown). While a vault signs, the solver's job files, which hold its
+secrets, are in `vaults/N.jobs/`, or in `PQSBW_JOBS` if set, and go after. The words themselves are kept nowhere: they
+are typed to open the wallet. A folder of 0.8.9 or before has `seed.json`, the words in clear, instead of `wallet.json`: the first time its
 words are typed right, `wallet.json` takes its place and `seed.json` is erased from the disk (the page shows them once
 more before, if you ask; type them from your paper, which proves it right). A backup or snapshot of the folder made
 before still holds them. In `$PQSBW_DATA/`

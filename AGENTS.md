@@ -107,7 +107,9 @@ or spends on a chain (a wallet with the same words would have its vaults spent);
 - **The change never lands on a vault of this wallet that a spend pays** (`_paid_vaults`, in `_reserved` and in
   `spend`), and goes to the fee only below the cost of its own spend at `LEAST_RATE`.
 - **The solver's job files hold secrets.** qsb2 removes them; `Wallet.clean_jobs` removes those a dead signing left,
-  and `web.stop_signing` runs on SIGTERM. Keep both.
+  and `web.stop_signing` runs on SIGTERM. Keep both. With `jobs` (`PQSBW_JOBS`, a folder in memory) they go to a
+  folder of the wallet's own there, which `FileStore.jobs` makes 700 and checks (not a link, not another user's) before
+  each signing, ahead of any reservation; `clean_jobs` looks in both places.
 - **The derivation `pqsb-wallet/v1` never changes.** `tests/vectors.json` freezes it; a change that breaks the
   vectors is a new scheme, not a fix. It does not use BIP32, so other wallets do not see these vaults.
 - **The words are on no disk.** `wallet.json` holds a check of them (`wallet.words_check`), so that other words are

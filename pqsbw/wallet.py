@@ -65,13 +65,13 @@ def paid(rec):
 
 
 class Wallet:
-    def __init__(self, datadir, node, phrase=None):
+    def __init__(self, datadir, node, phrase=None, jobs=None):
         """The wallet of datadir. phrase: its 12 words, typed; without them it reads its files and sends a spend
         signed already, and refuses whatever needs a vault (an address, a scan, a signature). A folder of 0.8.9 or
         before still holds the words, in seed.json: once they are typed right, wallet.json takes its place and
-        seed.json is erased."""
+        seed.json is erased. jobs: a folder in memory for the solver's job files (FileStore)."""
         self.dir, self.node = datadir, node
-        self.store = FileStore(datadir)
+        self.store = FileStore(datadir, jobs)
         pub, old = self.store.public(), self.store.seed()
         d = pub or old
         if not d:
@@ -659,6 +659,7 @@ class Wallet:
                 raise WalletError('the chain source gives a funding transaction that is not the one it names: nothing was signed')
             if coin['vout'] >= len(ftx.outputs) or ftx.outputs[coin['vout']] != (coin['value'], self.spk(i)):
                 raise WalletError('the chain source gives a funding transaction that does not pay this vault: nothing was signed')
+            jobs = self.store.jobs(i)           # before the change vault is reserved: a folder of jobs it refuses
             self._second_opinion(i, coin)
             pays_own = self._paid_vaults([o['to'] for o in p['payments']])         # never the change on top of one
             change_vault = self._new_vault(self._reserved() | pays_own) if p['change'] else None   # no limit: this spend pays it
@@ -668,7 +669,7 @@ class Wallet:
                 tx.outputs.append((o['amount'], bytes.fromhex(o['script'])))
             if change_vault is not None:
                 tx.outputs.append((p['change'], self.spk(change_vault)))
-            with solver.signing_jobs(self.store.jobs(i)):
+            with solver.signing_jobs(jobs):
                 path = solver.segwit_solver(lock, log=log)
                 if not path:
                     raise WalletError('no solver built: run solver/build.sh in PQSB')

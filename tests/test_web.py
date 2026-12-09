@@ -531,6 +531,11 @@ def main():
             W()._signing.discard(7)
         web.stop_signing(site)
         assert not os.path.exists(busy)
+        # with `jobs` (a folder in memory, on a server), the page's wallets keep their job files there
+        mem = tempfile.mkdtemp(dir=tmp)
+        ja = web.App(d, 'regtest', node, jobs=mem)
+        assert ja.open(' '.join(W()._words)).store.jobs(0) == ja.store.jobs(0)
+        assert ja.store.jobs(0).startswith(mem + os.sep) and W().store.jobs(0) == os.path.join(d, 'vaults', '0')
         print('stop: ok')
 
         # the chain server, changed in Preferences, with three of the words (whom the wallet believes about its coins
