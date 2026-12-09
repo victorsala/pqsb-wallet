@@ -56,7 +56,12 @@ test in `test_regtest` (the wallet) or `test_web` (the page). In the container: 
   `<details>`, menus are lists of links, an id is copied by selecting it with one click (`user-select: all`).
 - **The page's defences:** the token cookie (named by port: `pqsbw_<port>`), the Host header against the configured
   hosts, the Origin of every POST, a CSRF field. `Referrer-Policy: same-origin` is needed: with `no-referrer`
-  browsers send `Origin: null` and the forms fail. Everything written into the HTML goes through `e()`.
+  browsers send `Origin: null` and the forms fail. Everything written into the HTML goes through `e()`. No inline
+  `style=` either: the CSP blocks it, so a class in `style.css`.
+- **A GET changes nothing.** It shows; a POST (with its CSRF field) acts. Receive shows an address already handed
+  out, and only "New address" hands one out: a browser that loads links ahead must not use up addresses.
+- **The page listens on this machine only** (`web.serve` refuses another `listen` without `allow_remote`): it is
+  plain HTTP, and its cookie shows the words.
 - **Private files** are written with `_write_private` (atomic, mode 600), in folders of mode 700.
 - **Nothing from PQSB's explorer.** Espresso's licence leaves `explorer/`, `qsb2/scan.py`, `qsb2/rpc.py` and
   `qsb2/esplora.py` outside the MIT licence, with no licence at all. The wallet must not import, run or ship them.

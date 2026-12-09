@@ -76,8 +76,8 @@ s'importa després de marcar una casella que ho diu. Les mateixes 12 paraules do
   (`https://mempool.space/api`) quan aquell no respon; o del teu node, i aleshores ningú no veu res.
 - Rebre diu quant costarà gastar aquell vault amb la comissió d'avui. Una despesa fa uns 1.220 vB (més que una de
   normal: la signatura PQSB és llarga), així que rep-hi força més que la comissió, o se'n quedarà la major part.
-- Enviar signa i després mostra la transacció: l'envies des de la pàgina, pel servidor de la cadena, o copies l'hex al
-  teu node. Un vault només es signa un cop: tria bé la comissió, perquè després no es pot apujar. Una comissió de més
+- «Signa i envia» signa el resum que has comprovat i l'envia tot seguit, pel servidor de la cadena. «Només signa» el
+  desa, per enviar-lo més tard des de la pàgina o copiant-ne l'hex al teu node. Un vault només es signa un cop: tria bé la comissió, perquè després no es pot apujar. Una comissió de més
   d'una quarta part del que surt de la cartera, de més de 10 vegades l'estimació del servidor o de més de 100 sat/vB
   demana marcar una casella abans. El canvi només va a la comissió quan mai no podria pagar la seva pròpia despesa, ni
   a 1 sat/vB (uns 1.200 sats); si és més, va a un vault nou, que pot esperar que baixin les comissions.

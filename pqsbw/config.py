@@ -9,6 +9,7 @@ file, the settings of one network go in a table of its name:
     networks = ["signet", "mainnet"]          # PQSBW_NETWORKS, comma separated: the networks the page offers
     lang = "en"                               # PQSBW_LANG: en or ca, until the visitor picks one on the page
     listen = "127.0.0.1"                      # PQSBW_LISTEN: the address the page listens on
+    allow_remote = false                      # PQSBW_ALLOW_REMOTE: true to listen elsewhere (see web.serve)
     pqsb = "/opt/PQSB/pqai-btc-everything/implementation-app"     # PQSB_APP: Espresso's PQSB code
 
     [signet]
@@ -102,6 +103,7 @@ class Config:
         if self.lang not in LANGS:
             raise ConfigError(f'lang is {self.lang}: it can be {" or ".join(LANGS)}')
         self.listen = top('PQSBW_LISTEN', 'listen', '127.0.0.1')
+        self.allow_remote = str(top('PQSBW_ALLOW_REMOTE', 'allow_remote', False)).lower() in ('true', '1', 'yes')
         self.chain = own('PQSBW_CHAIN', 'chain', DEFAULT_CHAIN[network])
         if self.chain not in CHAINS:
             raise ConfigError(f'chain is {self.chain}: it can be {" or ".join(CHAINS)}')

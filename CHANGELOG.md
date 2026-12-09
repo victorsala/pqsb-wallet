@@ -1,5 +1,20 @@
 # Changes
 
+## 0.8.5
+
+The page:
+
+- "Sign and send" is the main button of a spend: it signs the summary shown and sends it at once. "Only sign" keeps
+  it, to send later or from your own node. If sending fails, the spend is saved and the page says why.
+- The page refuses to listen anywhere but on this machine (`listen` other than 127.0.0.1) unless
+  `PQSBW_ALLOW_REMOTE=1` says so on purpose: it is plain HTTP, and its cookie shows the words. The Docker image sets
+  it, as its compose file publishes the port on 127.0.0.1 only.
+- Receive only shows: with no free address it offers "New address", and hands out none by itself.
+- Smaller things: no inline styles (the CSP blocked them), two more headers (Cross-Origin-Opener-Policy and
+  Cross-Origin-Resource-Policy), a negative Content-Length refused, a connection that stays silent closed after a
+  minute, and a note on History that the mempool.space links tell it which transaction you look at, when the chain
+  is read from a source of your own.
+
 ## 0.8.4
 
 Safety fixes:

@@ -112,3 +112,5 @@ font-size:.8rem;user-select:all;word-break:break-all;cursor:text}.det .why{grid-
 .hx .chip,.hx .nochip{display:none}.hx .amt{font-size:.9rem}.det{grid-template-columns:1fr;margin:0 .9rem .9rem}.hhead h1{width:100%}}
 @media (max-width:560px){.words{grid-template-columns:repeat(2,1fr)}.ask{grid-template-columns:1fr}.stats{grid-template-columns:1fr}.pay{grid-template-columns:1fr 2.4rem}.pay>div:first-child{grid-column:span 2}
 .hero .v{font-size:2.1rem}}
+.mt1{margin-top:1rem}
+.mt2{margin-top:1.5rem}

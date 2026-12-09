@@ -225,6 +225,7 @@ def same(a, b):
 class Handler(BaseHTTPRequestHandler):
     server_version = 'pqsbw'
     sys_version = ''
+    timeout = 60                        # seconds a connection may stay silent (a signing runs outside this)
     site: Site = None
     app: App = None                     # the network of the request being answered (_pick)
 
@@ -259,6 +260,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'same-origin')
         self.send_header('Cache-Control', 'no-store')
+        self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
+        self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
         for k, v in extra:
             self.send_header(k, v)
         self.end_headers()
@@ -296,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _form(self):
         n = int(self.headers.get('Content-Length', 0) or 0)
-        if n > 20_000:
+        if not 0 <= n <= 20_000:            # a negative length would read until the connection closes
             raise WalletError('form too large')
         f = urllib.parse.parse_qs(self.rfile.read(n).decode(), keep_blank_values=True)
         return {k: v[0] for k, v in f.items()}
@@ -425,7 +428,14 @@ class Handler(BaseHTTPRequestHandler):
                         w.spend(i, self._pays(f), self._rate(f), expect=f.get('plan', ''),
                                 high_fee_ok=f.get('high_fee') == 'yes')
                         w.last = None
-                        return self._redirect(f'/vault/{i}?done=signed')
+                        if f.get('then') != 'send':             # Only sign: sent later, or from a node of one's own
+                            return self._redirect(f'/vault/{i}?done=signed')
+                        try:                                    # Sign and send: the spend is saved already
+                            w.broadcast(i)
+                        except (ChainError, WalletError) as x:
+                            return self.page_vault(i, 'unsent', why=str(x))
+                        w.last = None
+                        return self._redirect(f'/vault/{i}?done=broadcast')
                     return self.post_send(i, f)
                 if len(p) == 3 and p[0] == 'vault' and p[1].isdigit() and p[2] == 'broadcast':
                     w.broadcast(int(p[1]))
@@ -767,9 +777,15 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------ receive
     def page_receive(self, unpaid=None):
-        """unpaid: New address was refused, as that many addresses given last are not paid yet."""
+        """unpaid: New address was refused, as that many addresses given last are not paid yet. A GET only shows: an
+        address given and still free, or a button to give one (a browser that loads links ahead must hand out none)."""
         w = self.app.w
-        i, addr = w.receive()
+        got = w.receive(peek=True)
+        if got is None:
+            body = (f'<h1>{e(t("Receive"))}</h1><p class="mut">{e(t("Every address given so far has been paid or used. Ask for a new one."))}</p>'
+                    f'<form method="post" action="/receive/new">{self._csrf()}<button class="btn wide">{e(t("New address"))}</button></form>')
+            return self._page(t('Receive'), body)
+        i, addr = got
         qr = f'<div class="qr">{qr_svg(addr)}</div>' if qrcode else ''
         cost = w.spend_cost(i) if w.network not in TEST_NETWORKS else None    # what a spend takes, in real money
         cost = (f'<p class="note">{e(t("Spending this vault will cost about {fee} at today’s {rate} sat/vB ({vb} vB): receive well above that, or the fee takes most of it.", fee=amount(cost[2]), rate=num(round(cost[1], 1)), vb=count(cost[0])))}</p>'
@@ -930,7 +946,9 @@ class Handler(BaseHTTPRequestHandler):
                 f'<div class="hero"><div class="k">{e(t("Leaves the wallet"))}</div><div class="v">{amount_n(p["amount"] + p["fee"])}<small>{unit()}</small></div></div>'
                 f'{dropped}{high}'
                 f'<p class="note">{t("A vault is signed <b>only once</b>. Once signed, this spend is the only one it will have: if you do not send it, the money stays in the vault but you cannot make any other.")}</p>'
-                f'<form method="post" action="/send/{i}/sign">{self._csrf()}{signs}{box}<button class="btn wide">{e(t("Sign"))}</button></form>'
+                f'<form method="post" action="/send/{i}/sign">{self._csrf()}{signs}{box}'
+                f'<button class="btn wide" name="then" value="send">{e(t("Sign and send ({net})", net=self.app.network))}</button>'
+                f'<button class="btn sec wide" name="then" value="keep">{e(t("Only sign: I will send it later, or from my own node"))}</button></form>'
                 f'<form method="post" action="/send/{i}">{self._csrf()}{hidden(rate)}'
                 f'<button class="btn sec wide" name="action" value="edit">{e(t("Edit again"))}</button></form>')
         self._page(t('Check'), body)
@@ -968,7 +986,7 @@ class Handler(BaseHTTPRequestHandler):
             body = f'<p class="note ok">{e(t("Read {n} vaults from the chain.", n=count(s["scanned"])))}</p>' + body
         self._page('Vaults', body)
 
-    def page_vault(self, i, done=None):
+    def page_vault(self, i, done=None, why=None):
         w = self.app.w
         v = w.vault(i)
         rows = ''
@@ -985,7 +1003,11 @@ class Handler(BaseHTTPRequestHandler):
                          f'<span class="amt r">−{amount_n(c["value"])}</span><span class="d">{short_when(c.get("spent_time"))} {e(where)}</span></div>')
         msg = {'signed': t('Spend signed and saved. You can send it now.'),
                'broadcast': t('Spend sent: it is in the mempool now.')}.get(done)
+        if done == 'unsent':
+            msg = None
         body = (f'<h1>Vault {i}{status(v["status"])}</h1>' + (f'<p class="note ok">{e(msg)}</p>' if msg else '') +
+                (f'<p class="note">{e(t("Spend signed and saved, but it could not be sent: {why}. Send it again below, or from your own node.", why=why))}</p>'
+                 if done == 'unsent' else '') +
                 f'<p class="mut">{e(status_why(v["status"]))}</p><p class="mono">{e(v["address"])}</p>'
                 f'<h2>{e(t("Movements"))}</h2><div class="list">{rows or self._empty(t("No movements"))}</div>')
         if v['status'] == 'protected':
@@ -1005,9 +1027,9 @@ class Handler(BaseHTTPRequestHandler):
                 body += (f'<p class="note">{t(UNSENT)}</p>'
                          f'<form method="post" action="/vault/{i}/broadcast">{self._csrf()}'
                          f'<button class="btn wide">{e(t("Send it now ({net})", net=w.network))}</button></form>')
-            body += (f'<label class="f" style="margin-top:1rem">{e(t("Transaction in hex (to send it from your own node)"))}</label>'
+            body += (f'<label class="f mt1">{e(t("Transaction in hex (to send it from your own node)"))}</label>'
                      f'<textarea readonly>{e(r["hex"])}</textarea>')
-        body += (f'<p class="mut" style="margin-top:1.5rem"><a href="/lock/{i}">'
+        body += (f'<p class="mut mt2"><a href="/lock/{i}">'
                  f'{e(t("How to recover this vault with the PQSB tools"))}</a></p>')
         self._page(f'Vault {i}', body)
 
@@ -1060,7 +1082,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             rows = f'<div class="list">{self._empty(t("No movements yet") if not hist else t("No movements with this filter"))}</div>'
         body = (f'<div class="hhead"><h1>{e(t("History"))}</h1><div class="seg">{seg}</div>{drop}</div>{rows}'
-                f'<p class="foot-note">{e(t("The amount of a sending is what leaves the wallet: the payments and the fee. ↺ is the change, which stays in a new vault. Tap a row to see its details."))}</p>')
+                f'<p class="foot-note">{e(t("The amount of a sending is what leaves the wallet: the payments and the fee. ↺ is the change, which stays in a new vault. Tap a row to see its details."))}'
+                + (f' {e(t("This wallet reads the chain from a source of your own, which sees nothing; a link to mempool.space tells mempool.space which transaction you look at."))}'
+                   if base and getattr(self.app.node, 'mine', False) else '') + '</p>')
         self._page(t('History'), body)
 
     def _history_row(self, h, base, addr, balance=None):
@@ -1136,9 +1160,19 @@ def stop_signing(site):
             a.w.clean_jobs(force=True)
 
 
-def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en'):
+LOOPBACK = ('127.0.0.1', '::1', 'localhost')
+
+
+def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', allow_remote=False):
     """wallets: [(network, folder, chain source, the config's source)], the first being the network the page opens on. hosts: the host:port the
-    browser writes in its address bar (all others are refused); the first goes in the URL, written to url_file."""
+    browser writes in its address bar (all others are refused); the first goes in the URL, written to url_file.
+    listen: an address other than this machine's own only with allow_remote: the page is plain HTTP, and its cookie,
+    which shows the words, would cross the network in clear."""
+    if listen not in LOOPBACK and not allow_remote:
+        raise SystemExit(f'listen = {listen} would open the page to the network, in plain HTTP: its cookie, and with it '
+                         f'the 12 words, would cross it in clear. Set PQSBW_ALLOW_REMOTE=1 (allow_remote = true) only '
+                         f'if something else keeps it private: a container that publishes the port on 127.0.0.1 only, '
+                         f'an SSH tunnel, or a proxy with TLS.')
     for _, d, *_ in wallets:
         os.makedirs(d, mode=0o700, exist_ok=True)
     os.makedirs(os.path.dirname(os.path.abspath(url_file)), mode=0o700, exist_ok=True)

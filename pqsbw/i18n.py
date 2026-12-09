@@ -267,6 +267,14 @@ CA = {
     'A server alone could make up a coin: before signing, the wallet also asks {who} about it.':
         "Un servidor sol podria inventar-se una moneda: abans de signar, la cartera també en pregunta a {who}.",
     ' and ': ' i ',
+    'Sign and send ({net})': 'Signa i envia ({net})',
+    'Only sign: I will send it later, or from my own node': "Només signa: l'enviaré més tard, o des del meu node",
+    'Spend signed and saved, but it could not be sent: {why}. Send it again below, or from your own node.':
+        "Despesa signada i desada, però no s'ha pogut enviar: {why}. Torna-la a enviar aquí sota, o des del teu node.",
+    'Every address given so far has been paid or used. Ask for a new one.':
+        "Totes les adreces donades fins ara ja han cobrat o s'han fet servir. Demana'n una de nova.",
+    'This wallet reads the chain from a source of your own, which sees nothing; a link to mempool.space tells mempool.space which transaction you look at.':
+        "Aquesta cartera llegeix la cadena d'una font teva, que no veu res; un enllaç a mempool.space li diu quina transacció mires.",
     'The chain server chosen in Preferences stays, for the next wallet of this network.':
         'El servidor de la cadena triat a Preferències es queda, per a la pròxima cartera d\'aquesta xarxa.',
     'This network has no default server to ask too: the wallet believes this one alone.':

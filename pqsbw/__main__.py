@@ -158,7 +158,8 @@ def cmd_serve(a):
         wallets = [(n, Config(n).datadir, _node(Config(n).datadir, n)) for n in c.networks]
         url_file = os.path.join(c.data, 'web-url.txt')
     wallets = [(n, d, node, lambda n=n: default_source(n)) for n, d, node in wallets]
-    web.serve(wallets, a.port or c.port, url_file, listen=c.listen, hosts=c.hosts, lang=c.lang)
+    web.serve(wallets, a.port or c.port, url_file, listen=c.listen, hosts=c.hosts, lang=c.lang,
+              allow_remote=c.allow_remote)
 
 
 def cmd_dev(a):

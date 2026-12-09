@@ -539,10 +539,10 @@ class Wallet:
             n += 1
         return n
 
-    def receive(self, new=False):
+    def receive(self, new=False, peek=False):
         """An address to be paid at: the first vault handed out that holds nothing, waits for nothing (no payment in
         the mempool, not the change of a spend already signed) and was never signed; or a new one, while fewer than
-        GAP - 1 handed out last are unpaid (Unpaid otherwise)."""
+        GAP - 1 handed out last are unpaid (Unpaid otherwise). peek: only one handed out already, or None."""
         reserved = self._reserved()
         if not new:
             free = [i for i in range(self.issued) if i not in reserved]
@@ -551,6 +551,8 @@ class Wallet:
                 for i in free:
                     if not h[self.spk(i)]:
                         return i, self.address(i)
+            if peek:
+                return None
         else:
             n = self.unpaid()
             if n >= GAP - 1:

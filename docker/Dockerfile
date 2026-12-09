@@ -56,7 +56,9 @@ COPY docker/entrypoint.sh /usr/local/bin/pqsbw-entrypoint
 RUN useradd --create-home --uid 1000 pqsbw \
     && mkdir -m 700 /data /bitcoin && chown pqsbw:pqsbw /data /bitcoin \
     && chown -R pqsbw:pqsbw /opt/pqsb/solver && chmod 755 /usr/local/bin/pqsbw-entrypoint
-ENV PQSB_APP=/opt/pqsb PQSBW_DATA=/data PQSBW_NETWORK=signet PQSBW_LISTEN=0.0.0.0 PYTHONDONTWRITEBYTECODE=1
+# 0.0.0.0 inside the container, so the port can be published: compose.yaml publishes it on 127.0.0.1 only (a
+# `docker run -p 8771:8771` would open it to the network, in plain HTTP)
+ENV PQSB_APP=/opt/pqsb PQSBW_DATA=/data PQSBW_NETWORK=signet PQSBW_LISTEN=0.0.0.0 PQSBW_ALLOW_REMOTE=1 PYTHONDONTWRITEBYTECODE=1
 USER pqsbw
 WORKDIR /app
 VOLUME ["/data"]

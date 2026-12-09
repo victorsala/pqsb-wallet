@@ -73,8 +73,8 @@ so. The same 12 words give other vaults on each network.
   (`https://mempool.space/api`) when that one does not answer; or from your own node, which shows nothing to anyone.
 - Receive says what spending that vault will cost at today's fee rate. A spend is about 1,220 vB (more than an ordinary
   one: the PQSB signature is long), so receive well above its fee, or it takes most of the coin.
-- Send signs, then shows the transaction: send it from the page, through the chain server, or copy its hex to your own
-  node. A vault is signed once, so pick the fee rate with care: it cannot be raised later. A fee above a quarter of
+- "Sign and send" signs the summary you checked and sends it at once, through the chain server. "Only sign" keeps it,
+  to send later from the page or by copying its hex to your own node. A vault is signed once, so pick the fee rate with care: it cannot be raised later. A fee above a quarter of
   what leaves the wallet, ten times the server's estimate or 100 sat/vB takes a tick in a box first. Change goes to
   the fee only when it could never pay for its own spend, not even at 1 sat/vB (about 1,200 sats); more goes to a
   new vault, which can wait for lower fees.
@@ -129,6 +129,7 @@ names), else a default. The full list is at the top of [pqsbw/config.py](pqsbw/c
 | `PQSBW_RPC`, `PQSBW_COOKIE` | `127.0.0.1` on the network's port; `~/<network>/<network>/.cookie`, else `~/.bitcoin/<network>/.cookie` | your node, for `bitcoind`; or `PQSBW_RPC_USER` and `PQSBW_RPC_PASSWORD` |
 | `PQSBW_PORT` | 8770 regtest, 8771 signet, 8772 mainnet (the network the page opens on) | the page's port |
 | `PQSBW_LISTEN` | `127.0.0.1` | the address the page listens on |
+| `PQSBW_ALLOW_REMOTE` | `false` | `true` to let `PQSBW_LISTEN` be other than this machine: the page is plain HTTP, so only with something else keeping it private (the Docker image sets it, and its compose file publishes the port on 127.0.0.1 only) |
 | `PQSBW_HOSTS` | `127.0.0.1:<port>,localhost:<port>` | the host:port the browser writes; others are refused |
 | `PQSBW_LANG` | `en` | `en` or `ca`, until the visitor picks one in Preferences |
 | `PQSB_APP` | `~/src/PQSB/pqai-btc-everything/implementation-app` | Espresso's code |

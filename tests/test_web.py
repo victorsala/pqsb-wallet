@@ -40,6 +40,7 @@ class Client:
         c.request(method, path, body, h)
         r = c.getresponse()
         self.set = r.msg.get_all('Set-Cookie') or []
+        self.headers = r.msg
         out = r.status, r.getheader('Location'), r.read().decode()
         c.close()
         return out
@@ -128,12 +129,34 @@ def main():
         assert c.post('/rescan', {'page_net': ''})[0] == 400 and app.w.issued == 0
         print('the network of each form: ok')
 
+        # Receive only shows: with no free address it offers to give one, and hands out nothing by itself (a browser
+        # that loads links ahead must not use up addresses)
+        body = c.get('/receive')[2]
+        assert 'Ask for a new one' in body and 'action="/receive/new"' in body and app.w.issued == 0, body
+        assert c.headers['Cross-Origin-Opener-Policy'] == 'same-origin' == c.headers['Cross-Origin-Resource-Policy']
+        try:                                    # the page listens on this machine only, unless told on purpose
+            web.serve([], 0, os.path.join(tmp, 'url.txt'), listen='0.0.0.0')
+        except SystemExit as x:
+            assert 'PQSBW_ALLOW_REMOTE' in str(x), x
+        else:
+            raise AssertionError('listening on 0.0.0.0 was not refused')
+        k = http.client.HTTPConnection('127.0.0.1', site.port, timeout=10)    # a length that is no length: refused
+        k.putrequest('POST', '/rescan', skip_host=True)
+        for name, value in (('Host', f'127.0.0.1:{site.port}'), ('Cookie', f'{site.cookie()}={site.token}'),
+                            ('Content-Length', '-1')):
+            k.putheader(name, value)
+        k.endheaders()
+        assert k.getresponse().status == 400
+        k.close()
+        print('receive only shows, two more headers, no listening on the network, no negative length: ok')
+
         # some coins, and a spend signed but not sent: the wallet cannot be taken off
         a0 = app.w.address(0)
-        assert a0 in c.get('/receive')[2]
+        assert c.post('/receive/new', {})[:2] == (303, '/receive') and a0 in c.get('/receive')[2]
         fund(a0, 100_000)
         a1 = app.w.address(1)
-        assert a1 in c.get('/receive')[2]
+        assert 'Ask for a new one' in c.get('/receive')[2]         # vault 0 has its payment on the way
+        assert c.post('/receive/new', {})[0] == 303 and a1 in c.get('/receive')[2]
         fund(a1, 30_000)
         mine()
         r = app.w.spend(0, [(faucet('getnewaddress'), 20_000)])
@@ -271,6 +294,38 @@ def main():
         app.w.last = None
         print('fees on the page: ok')
 
+        # Sign and send, the main button: it signs the plan shown and sends it at once; if sending fails, the spend is
+        # saved and the page says so; Only sign keeps it to send later
+        ready = []
+        for _ in range(2):
+            assert c.post('/receive/new', {})[0] == 303
+            j, aj = app.w.receive(peek=True)
+            fund(aj, 50_000)
+            ready.append(j)
+        mine()
+        app.w.last = None
+
+        def review(j):
+            body = c.post(f'/send/{j}', {'n': '1', 'unit': 'sats', 'to0': to, 'amt0': '20000', 'rate': '2', 'action': 'check'})[2]
+            assert ('name="then" value="send">Sign and send (regtest)' in body and 'name="then" value="keep"' in body), body
+            sign = re.search(rf'action="/send/{j}/sign">(.*?)</form>', body).group(1)
+            return {k: html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)">', sign)}
+        j, k2 = ready
+        code, where, _ = c.post(f'/send/{j}/sign', dict(review(j), then='send'))
+        assert (code, where) == (303, f'/vault/{j}?done=broadcast') and app.w.record(j)['broadcast'], (code, where)
+        app.w.last = None
+        assert 'Spend sent: it is in the mempool now.' in c.get(f'/vault/{j}?done=broadcast')[2]
+        form = review(k2)
+        app.w.broadcast = lambda i: (_ for _ in ()).throw(web.ChainError('sendrawtransaction: no peers'))
+        try:
+            code, _, body = c.post(f'/send/{k2}/sign', dict(form, then='send'))
+        finally:
+            del app.w.broadcast
+        assert code == 200 and 'could not be sent: sendrawtransaction: no peers' in body and 'action="/vault/' in body, body
+        assert app.w.record(k2) and not app.w.record(k2)['broadcast'] and 'style=' not in body
+        app.w.last = None
+        print('sign and send: ok')
+
         # a stop of the page removes the solver's job files, which hold a vault's secrets
         jd = os.path.join(d, 'vaults', '9.jobs')
         os.makedirs(jd, mode=0o700)
@@ -383,6 +438,7 @@ def main():
         assert (code, where) == (303, '/?done=new') and m.w.network == 'mainnet', (code, where)
         assert m.w.address(0).startswith('bc1q') and len(m.w.address(0)) == 62, m.w.address(0)
         m.w.fee_rate = lambda: 3.0                # what a spend costs at today's rate, on receive
+        assert c.post('/receive/new', {})[0] == 303
         body = c.get('/receive')[2]
         size = m.w.spend_cost(0)[0]
         assert 600 < size < 2000 and f'({size:,} vB)' in body and 'Spending this vault will cost about' in body, (size, body)
