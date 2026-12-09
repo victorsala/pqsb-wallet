@@ -14,10 +14,17 @@ Because it uses SegWit PQSB (`p2wsh-tags`, level 80), its spends fit the standar
 
 > **Experimental & not audited. Put in only what you can afford to lose.** Nobody has reviewed this code—nor the PQSB design and implementation it builds on—and the 12 words are stored in cleartext on the machine running it. Mainnet is enabled so you can test with real bitcoin (small amounts only). Try it on signet first, where coins are free.
 
+## Screenshots
+
+A wallet on signet.
+
 ![The home page, Receive and Send of a wallet on signet](docs/img/screens-1-en.png)
+
+*The home page with the balance, Receive with the address of an empty vault, and Send, which starts by picking the vault to spend.*
+
 ![The vaults, the history and a vault whose spend is in the mempool](docs/img/screens-2-en.png)
 
-*A wallet on signet. Above: the home page, Receive and Send. Below: the vaults, the history and a vault whose spend is in the mempool.*
+*The vaults and their status, the history with the change of each spend, and a vault whose spend is in the mempool.*
 
 ## What it does
 
