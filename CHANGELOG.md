@@ -1,5 +1,10 @@
 # Changes
 
+## 0.7.3
+
+- The page of a vault signed and not sent says what happens if you change your mind: the coins stay in the vault,
+  safe, but it can make no other spend, as a second signature would reveal more of its secrets.
+
 ## 0.7.2
 
 - Each row of the history shows its date next to its time (8 Dec 16:39), and the year when it is not this one.

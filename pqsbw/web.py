@@ -86,6 +86,8 @@ ABOUT_NET = {'regtest': 'a private test chain of this machine, with coins made o
              'mainnet': 'real bitcoin, with a wallet nobody has audited: only what you can afford to lose'}
 EXPLORER = {'signet': 'https://mempool.space/signet/tx/', 'mainnet': 'https://mempool.space/tx/'}   # regtest has none
 RISK = 'Real bitcoin. This wallet has not been audited: put in it only what you can afford to lose.'
+UNSENT = ('<b>Changed your mind?</b> You can leave it unsent: the coins stay in this vault, safe. But this vault cannot '
+          'make any other spend, as a second signature would reveal more of its secrets. Only sending this one moves them.')
 CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 with open(os.path.join(os.path.dirname(__file__), 'style.css'), encoding='utf-8') as _f:
     CSS = _f.read()
@@ -930,7 +932,8 @@ class Handler(BaseHTTPRequestHandler):
                      + (f'<dt>{e(t("Origin"))}</dt><dd>{e(t(ORIGIN.get(r.get("recovered_by"), ORIGIN["change"])))}</dd>' if r.get('recovered') else
                         f'<dt>{e(t("Search"))}</dt><dd>{e(t("{n} tries, {s} s", n=count(r["tries"]), s=num(r["seconds"])))}</dd>') + '</dl></div>')
             if v['status'] == 'signed':
-                body += (f'<form method="post" action="/vault/{i}/broadcast">{self._csrf()}'
+                body += (f'<p class="note">{t(UNSENT)}</p>'
+                         f'<form method="post" action="/vault/{i}/broadcast">{self._csrf()}'
                          f'<button class="btn wide">{e(t("Send it now ({net})", net=w.network))}</button></form>')
             body += (f'<label class="f" style="margin-top:1rem">{e(t("Transaction in hex (to send it from your own node)"))}</label>'
                      f'<textarea readonly>{e(r["hex"])}</textarea>')

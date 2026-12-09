@@ -124,6 +124,8 @@ def main():
         mine()
         r = app.w.spend(0, [(faucet('getnewaddress'), 20_000)])
         app.w.last = None
+        body = c.get('/vault/0')[2]
+        assert 'Changed your mind?' in body and 'action="/vault/0/broadcast"' in body, body
         code, _, body = c.get('/close')
         assert code == 200 and 'cannot be closed now' in body and 'name="p' not in body, body
         app.ask = None
