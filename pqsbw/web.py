@@ -7,7 +7,7 @@ Host the config does not list is refused. No JavaScript: the Content-Security-Po
 page. The 12 words are on one only when a new wallet is made.
 
 The server keeps no wallet. A browser opens one by typing its 12 words, any 12 words: the wallet is rebuilt from the
-chain (its vaults, balances and spends), held in memory while that browser uses it, and forgotten when it leaves.
+chain (its vaults, balances and spends), held in memory while that browser has it open, and forgotten when it closes.
 Nobody can take a place that someone else then needs: there is none. Or a browser makes a new one (12 words, then three
 of them typed back). With one open, home has the totals and four big buttons (Receive, Send, Vaults, History).
 
@@ -158,13 +158,13 @@ def three():
 
 
 class Dropped(Exception):
-    """Three words typed wrong MISSES times in a row: the session dropped the wallet (Site.missed)."""
+    """Three words typed wrong MISSES times in a row: the wallet was closed (Site.missed)."""
 
 
 class App:
     """One network: its folder (the chain server picked in Preferences, config.json, and by default the solver's job
-    files), its chain source (pqsbw/chain.py) and the wallets open on it now. No wallet is kept: a session opens one
-    with its words (open), and it goes once no session has it. default: makes the source of the config, for
+    files), its chain source (pqsbw/chain.py) and the wallets open on it now. No wallet is kept: a browser opens one
+    with its words (open), and it goes once no browser has it. default: makes the source of the config, for
     Preferences to go back to; with none, the page cannot change the source. jobs: a folder in memory for the solver's
     job files (JobFolder); by default, jobs/ in the folder."""
     def __init__(self, datadir, network, node, default=None, jobs=None):
@@ -177,7 +177,7 @@ class App:
 
     def open(self, phrase, birth=0):
         """The wallet of these words, its coins read from block `birth` on: the one open with them already, in any
-        session (two browsers never sign one vault twice), or a new one. ValueError if they are not 12 words of
+        browser (two browsers never sign one vault twice), or a new one. ValueError if they are not 12 words of
         BIP39."""
         w = Wallet(self.network, self.node, phrase, birth, self.jobs)
         got = self.wallets.get(w.check)
@@ -203,20 +203,19 @@ class App:
             w.node, w.last = node, None
 
 
-WORDS_IDLE = 30 * 60                    # seconds a wallet a session opened keeps its words unused
-WORDS_MOST = 8 * 3600                   # seconds it keeps them at most, used or not, from when they were typed
-MISSES = 5                              # three words typed wrong this many times in a row: the session drops the wallet
-class Session:
+WORDS_IDLE = 30 * 60                    # seconds an open wallet keeps its words unused
+MISSES = 5                              # three words typed wrong this many times in a row: the wallet closes
+class Browser:
     """A browser with something to remember: the one wallet it has open, or the words of a new one being written
     down. It begins when there is either (Site.attach gives it its cookie) and ends when there is neither. All of it
     in this memory only. Python cannot overwrite what it frees: a wallet
-    dropped is no longer used, but its words stay in the memory of the process, readable by root, until the server
+    closed is no longer used, but its words stay in the memory of the process, readable by root, until the server
     restarts."""
     def __init__(self):
         self.forget()
 
     def forget(self):
-        self.wallet = None                  # [network, the wallet open with its words, last used, when they were typed]
+        self.wallet = None                  # [network, the wallet open with its words, last used]
         self.pending = None                 # (network, a new phrase being written down, the three asked back, when, block)
         self.ask = None                     # the three words the form to sign asked back
         self.misses = 0                     # those typed wrong so many times in a row
@@ -228,7 +227,7 @@ def _clock():
 
 
 class Site:
-    """What the networks' pages share: the port, the hosts a browser may write, the sessions and the language a
+    """What the networks' pages share: the port, the hosts a browser may write, the browsers with a wallet open and the language a
     visitor has until they pick one. apps: one App a network, the first being where the page opens."""
     def __init__(self, apps, port, hosts=None, lang='en'):
         self.apps = {a.network: a for a in apps}
@@ -237,7 +236,7 @@ class Site:
         self._hosts = list(hosts) if hosts else None
         self.lang = lang if lang in LANGS else 'en'
         self.csrf = secrets.token_hex(32)           # the form token, for this run of the page
-        self.sessions = {}                          # session id: Session
+        self.browsers = {}                          # the id in its cookie: Browser
         self._door = threading.Lock()
 
     @property
@@ -249,74 +248,73 @@ class Site:
         return self._hosts or [f'pqsbw.localhost:{self.port}']
 
     def cookie(self):
-        """The session cookie's name, one a port, so that two pages on one host do not overwrite each other's."""
+        """The name of a browser's cookie, one a port, so that two pages on one host do not overwrite each other's."""
         return f'pqsbw_{self.port}'
 
-    def attach(self, ses):
-        """The id of a session that begins: ses has a wallet open, or new words being written down, and no id yet.
+    def attach(self, br):
+        """The id of a browser that begins to hold something: br has a wallet open, or new words being written down, and no id yet.
         None if it holds nothing, or has its id already."""
         with self._door:
-            if not (ses.wallet or ses.pending) or any(x is ses for x in self.sessions.values()):
+            if not (br.wallet or br.pending) or any(x is br for x in self.browsers.values()):
                 return None
             sid = secrets.token_urlsafe(32)
-            self.sessions[sid] = ses
+            self.browsers[sid] = br
             return sid
 
     def _expire(self):
-        """A wallet unused for WORDS_IDLE, or open for WORDS_MOST, is forgotten with its words; so is a new phrase not
-        written down in NEW_WORDS_FOR. A session that holds nothing ends: its cookie opens nothing."""
+        """A wallet unused for WORDS_IDLE is forgotten with its words; so is a new phrase not
+        written down in NEW_WORDS_FOR. A browser that holds nothing is forgotten: its cookie opens nothing."""
         now, wall = _clock(), time.time()
-        for s, ses in list(self.sessions.items()):
-            if ses.wallet and (now - ses.wallet[2] > WORDS_IDLE or now - ses.wallet[3] > WORDS_MOST):
-                ses.forget()
-            elif ses.pending and wall - ses.pending[3] > NEW_WORDS_FOR:
-                ses.pending = None
-            if not (ses.wallet or ses.pending):
-                del self.sessions[s]
+        for s, br in list(self.browsers.items()):
+            if br.wallet and now - br.wallet[2] > WORDS_IDLE:
+                br.forget()
+            elif br.pending and wall - br.pending[3] > NEW_WORDS_FOR:
+                br.pending = None
+            if not (br.wallet or br.pending):
+                del self.browsers[s]
 
     def sweep(self):
         """What _expire does, with no request: the words leave on time even if nobody comes back (Server)."""
         with self._door:
             self._expire()
 
-    def session(self, sid):
-        """The Session of sid if it still holds something, else None."""
+    def browser(self, sid):
+        """The Browser of sid if it still holds something, else None."""
         with self._door:
             self._expire()
-            for s, ses in self.sessions.items():
+            for s, br in self.browsers.items():
                 if same(s, sid):
-                    return ses
+                    return br
         return None
 
-    def wallet(self, ses):
-        """(network, the wallet) ses has open, or None; using it keeps its words WORDS_IDLE more."""
+    def wallet(self, br):
+        """(network, the wallet) br has open, or None; using it keeps its words WORDS_IDLE more."""
         with self._door:
-            if not ses.wallet:
+            if not br.wallet:
                 return None
-            ses.wallet[2] = _clock()
-            return ses.wallet[0], ses.wallet[1]
+            br.wallet[2] = _clock()
+            return br.wallet[0], br.wallet[1]
 
-    def keep(self, ses, network, w):
-        """w, open with its words, for ses only: another browser types them too. The one wallet of ses."""
+    def keep(self, br, network, w):
+        """w, open with its words, for br only: another browser types them too. The one wallet of br."""
         with self._door:
-            now = _clock()
-            ses.forget()
-            ses.wallet = [network, w, now, now]
+            br.forget()
+            br.wallet = [network, w, _clock()]
 
-    def forget(self, ses):
-        """ses forgets everything (Close): its wallet and its words, new words being written down, the three words
+    def forget(self, br):
+        """br forgets everything (Close): its wallet and its words, new words being written down, the three words
         asked. Holding nothing, it ends: the browser is back at the first page."""
         with self._door:
-            ses.forget()
+            br.forget()
 
-    def missed(self, ses, wrong):
-        """Count the three words typed in ses: wrong, one more in a row; right, none. True once MISSES wrong in a row
-        have made ses forget the wallet: its 12 words are typed again."""
+    def missed(self, br, wrong):
+        """Count the three words typed in br: wrong, one more in a row; right, none. True once MISSES wrong in a row
+        have made br forget the wallet: its 12 words are typed again."""
         with self._door:
-            ses.misses = ses.misses + 1 if wrong else 0
-            if ses.misses < MISSES:
+            br.misses = br.misses + 1 if wrong else 0
+            if br.misses < MISSES:
                 return False
-            ses.forget()
+            br.forget()
             return True
 
 
@@ -332,8 +330,8 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 60                        # seconds a connection may stay silent (a signing runs outside this)
     site: Site = None
     app: App = None                     # the network of the request being answered (_pick)
-    sess: Session = None                # the session of the request (_session): one that holds nothing has no cookie yet
-    w: Wallet = None                    # the wallet this session opened on that network, while it has its words
+    browser: Browser = None             # the browser of the request (_browser): one that holds nothing has no cookie yet
+    w: Wallet = None                    # the wallet this browser has open, while it has its words
 
     def log_message(self, fmt, *args):            # no URLs in the log
         pass
@@ -349,14 +347,14 @@ class Handler(BaseHTTPRequestHandler):
         c, name = self._cookies(), self.site.cookie()
         return c[name].value if name in c else ''
 
-    def _session(self):
-        """The session of this browser's cookie, or a new one, which gets its cookie only if the request leaves
+    def _browser(self):
+        """The Browser of the request's cookie, or a new one, which gets its cookie only if the request leaves
         something in it (_born)."""
-        self.sess = self.site.session(self._sid()) or Session()
+        self.browser = self.site.browser(self._sid()) or Browser()
 
     def _born(self):
-        """The cookie of a session that began in this request, for its answer."""
-        sid = self.sess and self.site.attach(self.sess)
+        """The cookie of a browser that began to hold something in this request, for its answer."""
+        sid = self.browser and self.site.attach(self.browser)
         return [('Set-Cookie', f'{self.site.cookie()}={sid}; HttpOnly; SameSite=Strict; Path=/')] if sid else []
 
     def _scan(self, force=False):
@@ -367,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _open(self):
         """The one wallet this browser has open, if any: its network is the page's."""
-        got = self.site.wallet(self.sess)
+        got = self.site.wallet(self.browser)
         self.w = got and got[1]
         if got:
             self.app = self.site.apps[got[0]]
@@ -445,7 +443,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------ requests
     def do_GET(self):
-        self.sess = None
+        self.browser = None
         if not self._host_ok():
             return self._send(421, 'wrong host', 'text/plain')
         u = urllib.parse.urlsplit(self.path)
@@ -453,7 +451,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == '/style.css':
             return self._send(200, CSS, 'text/css; charset=utf-8')
         self._pick()
-        self._session()
+        self._browser()
         self._open()
         try:
             with self.app.lock:
@@ -498,14 +496,14 @@ class Handler(BaseHTTPRequestHandler):
             self._error(t('internal error: see the service log'), 500)
 
     def do_POST(self):
-        self.sess = None
+        self.browser = None
         if not self._host_ok():
             return self._send(421, 'wrong host', 'text/plain')
         origin = self.headers.get('Origin')
         if origin and origin not in ['http://' + h for h in self.site.hosts]:
             return self._send(403, 'wrong origin', 'text/plain')
         self._pick()
-        self._session()
+        self._browser()
         self._open()
         try:
             f = self._form()
@@ -530,11 +528,11 @@ class Handler(BaseHTTPRequestHandler):
                     if p == ['new']:
                         return self.post_new(f)
                     if p == ['new', 'other']:
-                        self.sess.pending = None
+                        self.browser.pending = None
                         return self._redirect('/new')
                     return self._redirect('/')
                 if p == ['close']:                  # close the wallet: this browser forgets everything
-                    self.site.forget(self.sess)
+                    self.site.forget(self.browser)
                     return self._redirect('/?done=closed')
                 if p == ['rescan']:
                     if f.get('deep') == '1':
@@ -557,7 +555,7 @@ class Handler(BaseHTTPRequestHandler):
                                                     t('A word is not the right one: nothing was signed.'))
                         w.spend(i, self._pays(f), self._rate(f), expect=f.get('plan', ''),
                                 high_fee_ok=f.get('high_fee') == 'yes')
-                        self.sess.ask = None
+                        self.browser.ask = None
                         w.last = None
                         if f.get('then') != 'send':             # Only sign: sent later, or from a node of one's own
                             return self._redirect(f'/vault/{i}?done=signed')
@@ -663,7 +661,7 @@ class Handler(BaseHTTPRequestHandler):
                 + field('rpc', t('Bitcoin Core: address'), 'url', pick.get('rpc', '')) + field('rpc_user', t('Bitcoin Core: user'), 'text', pick.get('rpc_user', ''))
                 + field('rpc_password', t('Bitcoin Core: password'), 'password')
                 + f'<p class="hint">{e(t("A public server sees the addresses of your vaults and your IP address, and you trust it for what it says is on the chain. Your own node shows nothing to anyone."))}</p></div>'
-                + f'<p class="hint">{e(t("It is the server of this page, for every wallet of {net}: whoever has a session can change it.", net=a.network))}</p>'
+                + f'<p class="hint">{e(t("It is the server of this page, for every wallet of {net}: whoever can open this page can change it.", net=a.network))}</p>'
                 + f'<button class="btn sec wide">{e(t("Connect"))}</button></form>')
 
     def post_chain(self, f):
@@ -710,7 +708,7 @@ class Handler(BaseHTTPRequestHandler):
         moved = f.get('net') in self.site.apps and f['net'] != self.app.network
         closed = moved and self.w is not None
         if moved:                           # one wallet a browser: another network closes it
-            self.site.forget(self.sess)
+            self.site.forget(self.browser)
         self._redirect('/?done=closed' if closed else '/' if moved else '/preferences?done=saved',
                        [('Set-Cookie', f'{k}={v}{KEEP}') for k, v in keep])
 
@@ -748,25 +746,25 @@ class Handler(BaseHTTPRequestHandler):
     def _three(self, keep=False):
         """The three words the form to sign asks back: new each time it is shown, the same after a word typed wrong
         (new ones would help whoever knows a few of the words)."""
-        if not keep or not self.sess.ask:
-            self.sess.ask = three()
-        return self.sess.ask
+        if not keep or not self.browser.ask:
+            self.browser.ask = three()
+        return self.browser.ask
 
     def _three_ok(self, f):
         """Whether f has the three words the form to sign asked, at the places it chose. False if it asked none. Typed
-        wrong, they count: Dropped once MISSES in a row made this browser forget the wallet."""
-        which = self.sess.ask
+        wrong, they count: Dropped once MISSES in a row closed the wallet."""
+        which = self.browser.ask
         if not which:
             return False
         ok = self.w.check_words(self._typed(f, which))
-        if self.site.missed(self.sess, not ok):
+        if self.site.missed(self.browser, not ok):
             raise Dropped
         return ok
 
     def page_new(self, check=False, error=None):
-        a, got = self.app, self.sess.pending
+        a, got = self.app, self.browser.pending
         if not got or got[0] != a.network or time.time() - got[3] > NEW_WORDS_FOR:
-            got = self.sess.pending = (a.network, bip39.new_phrase(), three(), time.time(), a.node.tip())
+            got = self.browser.pending = (a.network, bip39.new_phrase(), three(), time.time(), a.node.tip())
             check = False
         _, phrase, which, _, birth = got
         if check:
@@ -790,7 +788,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_new(self, f):
         a = self.app
-        got = self.sess.pending
+        got = self.browser.pending
         if not got or got[0] != a.network or time.time() - got[3] > NEW_WORDS_FOR:
             return self._redirect('/new')
         _, phrase, which, _, birth = got
@@ -798,7 +796,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.page_new(True, t('Tick the box first: this wallet has not been audited.'))
         if not self._typed_ok(f, phrase, which):
             return self.page_new(True, t('A word is not the right one. Look at them again.'))
-        self.site.keep(self.sess, a.network, a.open(phrase, birth))       # the new words go: the wallet holds them
+        self.site.keep(self.browser, a.network, a.open(phrase, birth))       # the new words go: the wallet holds them
         self._redirect('/?done=new')
 
     def _syncing(self):
@@ -809,7 +807,7 @@ class Handler(BaseHTTPRequestHandler):
     def page_start(self, done=None):
         """No wallet open: two big buttons, make a new one or open one with its 12 words."""
         note = {'closed': f'<p class="note ok">{e(t("Wallet closed: this browser forgot everything."))}</p>',
-                'dropped': f'<p class="note">{e(t("Words typed wrong {n} times in a row: this browser dropped the wallet. To open it again, type its 12 words.", n=MISSES))}</p>'
+                'dropped': f'<p class="note">{e(t("Words typed wrong {n} times in a row: the wallet was closed. To open it again, type its 12 words.", n=MISSES))}</p>'
                 }.get(done, '') + self._syncing()
         body = (f'<h1>{e(t("Welcome to the PQSB wallet"))}</h1>'
                 f'<p class="mut">{e(t("A simple Bitcoin wallet, protected against quantum computers."))}</p>{note}'
@@ -851,7 +849,7 @@ class Handler(BaseHTTPRequestHandler):
         if not birth.isdigit() or not first <= int(birth) <= tip:
             return self.page_open(error=t('the first block must be a number between {a} and {b}', a=count(first),
                                           b=count(tip)), words=words, birth=birth)
-        self.site.keep(self.sess, a.network, a.open(phrase, int(birth)))
+        self.site.keep(self.browser, a.network, a.open(phrase, int(birth)))
         self._redirect('/')
 
     # ------------------------------------------------------------ home

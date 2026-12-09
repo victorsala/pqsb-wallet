@@ -314,8 +314,8 @@ CA = {
     'Close the wallet': 'Tanca la cartera',
     # opening the wallet with its words
     'Open': 'Obre',
-    'Words typed wrong {n} times in a row: this browser dropped the wallet. To open it again, type its 12 words.':
-        "Paraules equivocades {n} vegades seguides: aquest navegador ha deixat la cartera. Per tornar-la a obrir, "
+    'Words typed wrong {n} times in a row: the wallet was closed. To open it again, type its 12 words.':
+        "Paraules equivocades {n} vegades seguides: la cartera s'ha tancat. Per tornar-la a obrir, "
         "escriu-ne les 12 paraules.",
     'To sign, type these three of your 12 words.': 'Per signar, escriu aquestes tres de les teves 12 paraules.',
     'A word is not the right one: nothing was signed.': "Alguna paraula no és la que toca: no s'ha signat res.",
@@ -478,8 +478,8 @@ CA = {
         'Les mateixes paraules obren una cartera diferent a cada xarxa.',
     'Changing the network closes the wallet.':
         'Canviar de xarxa tanca la cartera.',
-    'It is the server of this page, for every wallet of {net}: whoever has a session can change it.':
-        "És el servidor d'aquesta pàgina, per a totes les carteres de {net}: qualsevol que hi hagi entrat el pot canviar.",
+    'It is the server of this page, for every wallet of {net}: whoever can open this page can change it.':
+        "És el servidor d'aquesta pàgina, per a totes les carteres de {net}: qualsevol que pugui obrir aquesta pàgina el pot canviar.",
     'Spend signed, but it could not be sent: {why}. Send it again below, or from your own node.':
         "Despesa signada, però no s'ha pogut enviar: {why}. Torna-la a enviar aquí sota, o des del teu node.",
     'Spend signed. You can send it now.':

@@ -40,7 +40,7 @@ READ = SIGNED[:-1] + ['broadcast', 'recovered', 'recovered_by']     # one read f
 
 def opened(phrase, src=None, birth=0, jobs=None, like=None):
     """The wallet of phrase, read through src (the node by default). like: a wallet open already, whose memory it
-    shares: the same open wallet read through another source, as the sessions of the page share one."""
+    shares: the same open wallet read through another source, as the browsers of the page share one."""
     w = Wallet('regtest', src or node, phrase, birth, jobs or JOBS)
     if like is not None:
         w.store = like.store
@@ -229,7 +229,7 @@ def main():
         refused(lambda: w.plan(5, [(to, 1000)]), 'holds nothing')
         refused(lambda: w.plan(0, [(to, 1000), (a1, 2000)]), 'address 2 is your vault 1, which was used already')
         assert w.plan(0, [(w.address(7), 1000)])['payments'][0]['amount'] == 1000     # one never used: fine
-        with w.store.vault_lock(0):             # another signing of vault 0 (another session): this one waits for none
+        with w.store.vault_lock(0):             # another signing of vault 0 (another browser): this one waits for none
             refused(lambda: w.spend(0, [(to, 1000)], fee_rate=2, high_fee_ok=True), 'busy')
         assert w.record(0) is None
         print('refusals before signing: ok')
@@ -327,7 +327,7 @@ def main():
         assert w.lock_json(2)['spent_by'] is None
         print('lock.json: ok')
 
-        # the wallet opened again from the words alone (another session, or after leaving): every spend already on the
+        # the wallet opened again from the words alone (another browser, or after closing): every spend already on the
         # chain is this wallet's
         b = opened(phrase)
         sb = b.scan()

@@ -45,7 +45,7 @@ class Unpaid(WalletError):
 
 def words_check(seed):
     """A name for the wallet of a seed, which is not the words: a hash of the seed. The page shares one open wallet
-    among the sessions that typed the same words (web.App.open)."""
+    among the browsers that typed the same words (web.App.open)."""
     return hashlib.sha256(b'pqsbw words check\0' + seed).hexdigest()[:16]
 
 
@@ -83,7 +83,7 @@ class Wallet:
         self._signing = set()                   # the vaults this process is signing now
 
     def read_from(self, birth):
-        """Read the chain from block `birth` on, if that is earlier than now: another session typed the same words with
+        """Read the chain from block `birth` on, if that is earlier than now: another browser typed the same words with
         an earlier block. Its spends found there are taken as its own, as at opening."""
         if int(birth) < self.birth:
             self.birth = max(0, int(birth))

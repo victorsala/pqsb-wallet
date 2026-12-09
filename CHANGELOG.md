@@ -1,5 +1,13 @@
 # Changes
 
+## 0.11.1
+
+- An open wallet no longer closes 8 hours after its words were typed: only after 30 minutes unused, on Close, on
+  another network, after five wrong tries of the three words, or when the page restarts.
+- One word for it on the page: a wallet closes. Five wrong tries say "the wallet was closed", and Preferences says
+  that whoever can open the page can change the chain server.
+- In the code, a browser with a wallet open is a `Browser` (it was a `Session`); nothing else changes.
+
 ## 0.11.0
 
 - No key to come in. The first page, which asks for 12 words or makes new ones, is the only door: the address with a
