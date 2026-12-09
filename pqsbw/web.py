@@ -13,6 +13,8 @@ With no wallet: make a new one (12 words, then three of them typed back) or impo
 balances and spends come back from the chain). With one, home has the totals and four big buttons (Receive, Send,
 Vaults, History); "Close the wallet", from Preferences, takes the wallet off this machine.
 """
+import contextlib
+import glob
 import hmac
 import html
 import io
@@ -21,6 +23,7 @@ import math
 import os
 import re
 import secrets
+import signal
 import threading
 import time
 import traceback
@@ -1100,6 +1103,29 @@ class Handler(BaseHTTPRequestHandler):
                 f'<div class="det"><div>{left}</div><div>{right}</div></div></details>')
 
 
+def stop_signing(site):
+    """What a stop of the page (SIGTERM, SIGHUP) does before it exits: a signing runs in a thread of a request, where
+    qsb2 cannot catch the signal itself, so stop its solver here and remove the job files, which hold a vault's
+    secrets. Finding the solver needs Linux (/proc); elsewhere the files go at the next start (Wallet.clean_jobs)."""
+    kids = set()
+    for task in glob.glob('/proc/self/task/*/children'):
+        try:
+            kids |= {int(p) for p in open(task).read().split()}
+        except (OSError, ValueError):
+            pass
+    for pid in kids:
+        try:
+            exe = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\0')[0]
+        except OSError:
+            continue
+        if os.path.basename(exe).startswith(b'search'):        # search_cpu, search_shani_cpu, ...: PQSB's solver
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGTERM)
+    for a in site.apps.values():
+        if a.w:
+            a.w.clean_jobs(force=True)
+
+
 def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en'):
     """wallets: [(network, folder, chain source, the config's source)], the first being the network the page opens on. hosts: the host:port the
     browser writes in its address bar (all others are refused); the first goes in the URL, written to url_file."""
@@ -1125,7 +1151,14 @@ def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en'):
             os.remove(path)
     nets = ', '.join(f'{a.network} ({"a wallet" if a.w else "no wallet yet"})' for a in site.apps.values())
     print(f'listening on {listen}:{port} for {nets}; the URL with its token is in {url_file}', flush=True)
+
+    def stop(*_):
+        stop_signing(site)
+        raise SystemExit(0)                 # a clean stop, for systemd too
+    if os.name == 'posix':
+        for name in ('SIGTERM', 'SIGHUP'):
+            signal.signal(getattr(signal, name), stop)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        pass
+        stop_signing(site)

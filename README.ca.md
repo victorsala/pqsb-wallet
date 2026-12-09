@@ -32,7 +32,7 @@ Una cartera a signet.
   [docs/DERIVATION.md](docs/DERIVATION.md)). La derivació és pròpia d'aquest projecte: altres carteres no trobaran aquests vaults.
 - **Es restaura amb les paraules, sense descarregar res.** Els saldos, l'historial i les despeses es reconstrueixen de la cadena, a través d'un servidor Esplora (per defecte, mempool.space a signet i Blockstream a mainnet) o del teu node Bitcoin Core. Amb les 12 paraules n'hi ha prou.
 - **Una despesa per vault, sense excepcions.** Un vault PQSB només es pot signar un cop: una segona signatura en revelaria més secrets. Una despesa paga els destinataris i envia el canvi a un vault nou. La cartera desa cada despesa abans de mostrar-la, i no signa mai un vault dos cops.
-- **Comprovada abans d'emetre-la.** Cada transacció passa pel model de l'script de PQSB, per la biblioteca de consens de Bitcoin Core i per les regles de retransmissió de P2WSH abans que la cartera la desi.
+- **Comprovada abans d'emetre-la.** Cada transacció passa pel model de l'script de PQSB, per la biblioteca de consens de Bitcoin Core i per les regles de retransmissió de P2WSH abans que la cartera la desi. Abans de signar, tots els servidors de la cadena que fa servir han d'estar d'acord que la moneda hi és, confirmada i sense gastar.
 - **Web sense JavaScript i línia d'ordres.** Saldos, rebre amb codi QR, enviar, cada vault en detall i un historial per dies amb filtres i el saldo després de cada moviment. Es pot canviar la xarxa (`regtest`, `signet`, `mainnet`), l'idioma (català, anglès), la unitat (`sats`, `BTC`) i el servidor de la cadena, o fer-ho tot des de la línia d'ordres.
 - **Sense dependre'n.** Exporta qualsevol vault amb `lock-json` i gestiona'l amb les eines de PQSB.
 
@@ -94,7 +94,10 @@ Cada xarxa llegeix la cadena d'una font, que es tria a Preferències, a la pàgi
   [Mainnet](#mainnet)). O qualsevol altre servidor Esplora, també un de propi
   (un mempool o un esplora instal·lat per tu). No cal descarregar res, però el servidor veu les adreces dels teus
   vaults i la teva IP, i et refies del que diu que hi ha a la cadena. No et pot moure les monedes: la cartera signa a
-  la teva màquina.
+  la teva màquina. Tampoc no pot fer que un vault gasti la seva única signatura en una moneda que no hi és: abans de
+  signar, tots els servidors de la font (amb la de per defecte, tots dos) han de mostrar la moneda confirmada i sense
+  gastar, i una despesa antiga només s'accepta si la seva signatura passa l'script del vault. Si un dels dos no respon,
+  no es pot signar fins que torni, o fins que triïs un sol servidor o el teu node a Preferències.
 - **El teu node Bitcoin Core**, amb `blockfilterindex=1` (pot ser podat): ningú no veu res. Regtest només té aquesta
   opció, perquè la seva cadena només existeix a la teva màquina.
 

@@ -268,6 +268,14 @@ def main():
         app.w.last = None
         print('fees on the page: ok')
 
+        # a stop of the page removes the solver's job files, which hold a vault's secrets
+        jd = os.path.join(d, 'vaults', '9.jobs')
+        os.makedirs(jd, mode=0o700)
+        open(os.path.join(jd, 'x.qsbjob'), 'w').write('secret')
+        web.stop_signing(site)
+        assert not os.path.exists(jd)
+        print('stop: ok')
+
         # the chain server, changed in Preferences: an Esplora server that answers is kept in the wallet's config.json
         # and read from at once; one that does not changes nothing; the default takes the file away
         from tests.esplora_fake import FakeEsplora

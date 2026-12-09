@@ -67,6 +67,11 @@ test in `test_regtest` (the wallet) or `test_web` (the page). In the container: 
   written to `vaults/N.json` before it is shown, and `plan` and `spend` refuse a vault that has one.
 - **Close is refused while a spend is signed and not sent:** no restore could know it, and the vault would be
   signed again.
+- **No one server decides a signature.** `Wallet._second_opinion` asks every server behind the chain source
+  (`chain.sources`: both of a `Failover`) before signing, and a spend read from the chain becomes a record only if
+  its witness passes the vault's script (`_signed_with_words`). A new chain source implements `unspent`.
+- **The solver's job files hold secrets.** qsb2 removes them; `Wallet.clean_jobs` removes those a dead signing left,
+  and `web.stop_signing` runs on SIGTERM. Keep both.
 - **The derivation `pqsb-wallet/v1` never changes.** `tests/vectors.json` freezes it; a change that breaks the
   vectors is a new scheme, not a fix. It does not use BIP32, so other wallets do not see these vaults.
 - **One coin per vault.** A vault paid twice shows "Paid twice" and this version does not spend it.

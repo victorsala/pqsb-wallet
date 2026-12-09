@@ -5,6 +5,7 @@ Files, in the data directory (700), every one written 600:
     state.json       how many addresses have been handed out ('issued'); nothing secret
     vaults/<i>.json  the spend of vault i, written before it is shown: a vault is signed once, ever
     vaults/<i>.lock  held while vault i signs
+    vaults/<i>.jobs/ the solver's job files while vault i signs (they hold its secrets): removed after, and on opening
 
 Nothing else is kept: the vaults come back from the words, and their coins from the chain.
 """
@@ -19,7 +20,7 @@ import tempfile
 import time
 
 from . import bip39, derive
-from .chain import ChainError
+from .chain import ChainError, sources
 
 from .config import NETWORKS, qsb2_network
 from qsb2 import check, model, p2wsh_tags, solver           # noqa: E402  (pqsbw puts PQSB on the path)
@@ -113,6 +114,7 @@ class Wallet:
         self._seed = bip39.seed(d['phrase'], d.get('passphrase', ''))
         self._locks = {}
         self.last = None                        # the last scan
+        self.clean_jobs()
 
     @staticmethod
     def create(datadir, network, phrase, passphrase='', birth=0, restore=False):
@@ -182,6 +184,26 @@ class Wallet:
         self._seed, self._locks, self.last = None, {}, None
 
     # ------------------------------------------------------------ vaults
+    def clean_jobs(self, force=False):
+        """Remove the solver's job files that a signing left behind when its process died: they hold the secrets of
+        their vault. Only those of vaults no one is signing now (their lock is free), unless force: this process is
+        stopping, and the signing holding a lock is its own."""
+        vaults = os.path.join(self.dir, 'vaults')
+        for name in os.listdir(vaults) if os.path.isdir(vaults) else ():
+            d = os.path.join(vaults, name)
+            if not name.endswith('.jobs') or not name[:-5].isdigit() or not os.path.isdir(d):
+                continue
+            try:
+                with contextlib.nullcontext() if force else self._flock(os.path.join(vaults, f'{name[:-5]}.lock')):
+                    for f in os.scandir(d):
+                        if f.name.endswith('.qsbjob') and f.is_file(follow_symlinks=False):
+                            with contextlib.suppress(FileNotFoundError):
+                                os.unlink(f.path)
+                    with contextlib.suppress(OSError):
+                        os.rmdir(d)
+            except WalletError:             # being signed now
+                pass
+
     def lock(self, i):
         if i not in self._locks:
             self._locks[i] = derive.vault(self._seed, self.network, i)
@@ -231,7 +253,11 @@ class Wallet:
                 return i
 
     def record(self, i):
-        return _read_json(self._record_path(i))
+        try:
+            return _read_json(self._record_path(i))
+        except ValueError:                  # written all at once, so only a failing disk does this
+            raise WalletError(f'{self._record_path(i)} cannot be read (a damaged disk?): vault {i} is neither shown nor '
+                              f'signed until it is fixed') from None
 
     def _record_path(self, i):
         return os.path.join(self.dir, 'vaults', f'{i}.json')
@@ -312,16 +338,29 @@ class Wallet:
                 tx = c.get('spent_tx')
                 if not tx:
                     continue
-                outs = [(v, bytes.fromhex(h), a) for v, h, a in tx['outputs']]
-                change = next((k for k, (v, spk, a) in enumerate(outs)
-                               if spk in spk_of and spk_of[spk] != i and first.get(spk_of[spk]) == c['spent_by']), None)
+                try:                                # the outputs as the source says, to see first if it is worth more
+                    said = [(int(v), bytes.fromhex(h), a) for v, h, a in tx['outputs']]
+                except (KeyError, TypeError, ValueError):
+                    continue
+
+                def change_of(outs):
+                    return next((k for k, (v, spk, a) in enumerate(outs)
+                                 if spk in spk_of and spk_of[spk] != i and first.get(spk_of[spk]) == c['spent_by']), None)
+                if change_of(said) is None and not adopt:
+                    continue
+                ptx = self._signed_with_words(i, c)
+                if not ptx:                         # not a spend the words made: the source lies, so no record
+                    continue
+                outs = [(v, spk, said[k][2] if k < len(said) and said[k][:2] == (v, spk) else None)   # its own outputs,
+                        for k, (v, spk) in enumerate(ptx.outputs)]                                   # the source's names
+                change = change_of(outs)
                 if change is None and not adopt:
                     continue
                 pays = [dict(to=a or 'script:' + spk.hex(), amount=v) for k, (v, spk, a) in enumerate(outs) if k != change]
                 rec = dict(txid=c['spent_by'], hex=tx['hex'], vault=i, coin=dict(txid=c['txid'], vout=c['vout'], value=c['value']),
                            payments=pays, to=pays[0]['to'] if pays else None, amount=sum(p['amount'] for p in pays),
                            fee=c['value'] - sum(v for v, _, _ in outs), change=outs[change][0] if change is not None else 0,
-                           change_vault=spk_of[outs[change][1]] if change is not None else None, vsize=tx['vsize'],
+                           change_vault=spk_of[outs[change][1]] if change is not None else None, vsize=ptx.vsize(),
                            tries=None, seconds=None, signed=None, broadcast=c.get('spent_time'), recovered=int(time.time()),
                            recovered_by='import' if adopt else 'change')
                 try:
@@ -331,6 +370,23 @@ class Wallet:
                 made[i] = rec
                 break
         return made
+
+    def _signed_with_words(self, i, c):
+        """The spend of coin c of vault i, as the chain source gives it (c['spent_tx']), parsed, if it is what it says
+        (its txid) and its witness passes the vault's script for that coin and amount: only the words can make one.
+        Else None."""
+        try:
+            tx = parse_tx(bytes.fromhex(c['spent_tx']['hex']))
+            if tx.txid() != c['spent_by']:
+                return None
+            k = next(k for k, x in enumerate(tx.inputs) if (x.txid, x.vout) == (c['txid'], c['vout']))
+            lock, wit = self.lock(i), tx.inputs[k].witness
+            if not wit or wit[-1] != lock.script:
+                return None
+            good, _, _ = model.run(lock.script, wit[:-1], tx, k, c['value'], legacy=False)
+        except Exception:                   # anything the source sends that cannot be read is no proof either
+            return None
+        return tx if good else None
 
     def vault(self, i):
         """One vault, read from the chain now."""
@@ -596,6 +652,7 @@ class Wallet:
                 raise WalletError('the chain source gives a funding transaction that is not the one it names: nothing was signed')
             if coin['vout'] >= len(ftx.outputs) or ftx.outputs[coin['vout']] != (coin['value'], self.spk(i)):
                 raise WalletError('the chain source gives a funding transaction that does not pay this vault: nothing was signed')
+            self._second_opinion(i, coin)
             change_vault = self._new_vault(self._reserved()) if p['change'] else None   # no limit: this spend pays it
             tx = Tx(2, 0)
             tx.inputs.append(Input(coin['txid'], coin['vout']))
@@ -626,6 +683,20 @@ class Wallet:
                        signed=int(time.time()), broadcast=None)
             _write_private(self._record_path(i), json.dumps(rec, indent=1) + '\n', new=True)
         return rec
+
+    def _second_opinion(self, i, coin):
+        """Every server behind the chain source (both of the default one and its backup) must show the coin of vault i
+        unspent, the mempool counted, confirmed, with its amount and script, before its one signature is spent: one
+        server that lies, lags behind or invents a coin is not enough to burn it."""
+        for src in sources(self.node):
+            try:
+                got = src.unspent(coin['txid'], coin['vout'])
+            except ChainError as e:
+                raise WalletError(f'{src.describe()} could not confirm the coin of vault {i} ({e}): nothing was signed. '
+                                  f'Try again in a while') from None
+            if not got or not got['confirmed'] or (got['value'], got['script']) != (coin['value'], self.spk(i).hex()):
+                raise WalletError(f"{src.describe()} does not show the coin of vault {i} confirmed and unspent, with "
+                                  f"{coin['value']:,} sats: nothing was signed")
 
     def broadcast(self, i):
         """Send the signed spend of vault i through the chain source (its hex can also go from a node of your own)."""

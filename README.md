@@ -31,7 +31,7 @@ A wallet on signet.
 - **Familiar 12-word backup.** One standard BIP39 phrase deterministically generates thousands of post-quantum vaults through a frozen, test-vectored derivation (`pqsb-wallet/v1`, see [docs/DERIVATION.md](docs/DERIVATION.md)). The derivation is this project's own: other wallets will not find these vaults.
 - **Restore from the words, nothing to download.** Balances, history and past spends are rebuilt from the chain, through an Esplora server (by default mempool.space on signet, Blockstream on mainnet) or your own Bitcoin Core node. Your 12 words are all you need.
 - **One spend per vault, enforced.** A PQSB vault can be signed only once: a second signature would reveal more of its secrets. A spend pays your recipients and sends the change to a fresh vault. The wallet records every spend before showing it, and refuses to sign any vault twice.
-- **Verified before broadcast.** Every transaction is checked against PQSB's script model, Bitcoin Core's consensus library and the P2WSH relay rules before the wallet even saves it.
+- **Verified before broadcast.** Every transaction is checked against PQSB's script model, Bitcoin Core's consensus library and the P2WSH relay rules before the wallet even saves it. Before signing, every chain server it uses must agree that the coin is there, confirmed and unspent.
 - **Zero-JavaScript web UI & CLI.** Balances, receive with a QR code, send, every vault in detail, and a daily history with filters and the running balance. Switch networks (`regtest`, `signet`, `mainnet`), languages (English, Catalan), units (`sats`, `BTC`) and the chain server—or run everything from the command line.
 - **No lock-in.** Export any vault with `lock-json` and take it over with PQSB's own tools.
 
@@ -89,7 +89,9 @@ Each network reads the chain from one source, picked in Preferences on the page 
   round (see [Mainnet](#mainnet)). Or any other Esplora server, one you run
   yourself included (a self-hosted mempool or esplora). Nothing to download, but the server sees the addresses of your
   vaults and your IP address, and you trust it for what it says is on the chain. It cannot move your coins: the wallet
-  signs on your machine.
+  signs on your machine. Nor can it make a vault spend its one signature on a coin that is not there: before signing,
+  every server behind the source (with the default one, both) must show the coin confirmed and unspent, and a past
+  spend is taken in only if its signature passes the vault's script.
 - **Your own Bitcoin Core node**, with `blockfilterindex=1` (it can be pruned): nobody sees anything. Regtest has only
   this one, since its chain exists on your machine alone.
 
@@ -180,6 +182,8 @@ once every spend is confirmed. That is also why closing the wallet waits for the
 - A fee of at least 1 sat/vB: a vault cannot be signed again with a higher fee.
 - No new address while the last 19 given are unpaid: a wallet restored from its words looks 20 vaults past the last
   one used (100 at its first read, and on Vaults with "Look 100 vaults further").
+- Signing needs every server behind the chain source to answer: with the default Esplora source, both servers. When
+  one is down, wait, or pick a single server or your own node in Preferences.
 - The derivation is this project's own. Other wallets do not see these vaults.
 
 ## Development

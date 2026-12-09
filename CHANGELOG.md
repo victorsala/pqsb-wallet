@@ -1,5 +1,19 @@
 # Changes
 
+## 0.8.2
+
+Safety fixes:
+
+- Before signing, every server behind the chain source (the default Esplora server and its backup, both) must show
+  the vault's coin confirmed, unspent (the mempool counted) and with its amount; if one does not answer or does not
+  agree, nothing is signed. One server that lies or lags behind cannot make a vault spend its one signature.
+- A spend read from the chain (after an import, or one made by another copy with the words) is written to the wallet
+  only if its signature passes the vault's script: a chain source cannot make up the past of a vault.
+- An Esplora answer in a form no Esplora server gives (a block height that is not a number, say) is refused with a
+  message, not an internal error; so is a vault file that cannot be read.
+- The solver's job files, which hold a vault's secrets while it signs, are removed when the wallet opens if a signing
+  died and left them; stopping the page while it signs stops the solver and removes them too.
+
 ## 0.8.1
 
 Safety fixes:

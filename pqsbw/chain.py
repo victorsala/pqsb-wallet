@@ -9,11 +9,14 @@
     tip()            the height of the best block
     history(spks, start)  every output that paid one of the scripts from block `start` on, and what spent it
     tx_hex(txid, block)   a transaction as hex (with its block's hash, a node with no -txindex finds it too)
+    unspent(txid, vout)   the output if it is unspent, the mempool counted: {value, script (hex), confirmed}; else None
     broadcast(hex)   send a transaction to the network; its txid
     fee_rate()       the estimate for 6 blocks in sat/vB, or None
     first_block()    the first block whose coins the source can still show (a pruned node has thrown older ones away)
     syncing()        (block, headers) while a node is still catching up, else None
     describe()       what it is and where, for the page (no password)
+
+sources(node) gives every server behind a source (both of a Failover), for the wallet to ask each before it signs.
 
 connect() makes the source of a wallet: its folder's config.json if that names one (the page's Preferences writes it),
 else the config's (pqsbw/config.py).
@@ -171,6 +174,12 @@ class Bitcoind:
     def tx_hex(self, txid, block=None):
         return self.call('getrawtransaction', txid, 0, block) if block else self.call('getrawtransaction', txid, 0)
 
+    def unspent(self, txid, vout):
+        r = self.call('gettxout', txid, vout, True)             # None once spent, in a block or in the mempool
+        if not r:
+            return None
+        return dict(value=int(r['value'] * SATS), script=r['scriptPubKey']['hex'], confirmed=r.get('confirmations', 0) > 0)
+
     def broadcast(self, raw):
         return self.call('sendrawtransaction', raw)
 
@@ -301,6 +310,9 @@ class Esplora:
                 got.update((t['txid'], t) for t in txs)
             if self.tip() == tip:
                 break
+        for t in got.values():
+            if not _esplora_tx(t):
+                raise ChainError(f'{public_url(self.url)}: a transaction in a form no Esplora server gives ({str(t)[:120]})')
         seen = int(time.time())             # a transaction in the mempool: when this wallet saw it
         rows = []
         for tx in got.values():
@@ -333,6 +345,21 @@ class Esplora:
             self._hex[txid] = self._ask(f'/tx/{txid}/hex').strip()
         return self._hex[txid]
 
+    def unspent(self, txid, vout):
+        try:
+            tx = self._json(f'/tx/{txid}')
+        except ChainError as e:
+            if 'HTTP 404' in str(e):                # a transaction this server does not know
+                return None
+            raise
+        try:
+            out = tx['vout'][vout] if 0 <= vout < len(tx['vout']) else None
+            if out is None or self._json(f'/tx/{txid}/outspend/{vout}').get('spent', True):
+                return None
+            return dict(value=int(out['value']), script=out['scriptpubkey'], confirmed=bool(tx['status'].get('confirmed')))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise ChainError(f'{public_url(self.url)}/tx/{txid}: not the answer of an Esplora server') from None
+
     def broadcast(self, raw):
         return self._ask('/tx', raw.encode()).strip()
 
@@ -344,6 +371,20 @@ class Esplora:
         near = [k for k in est if k.isdigit() and int(k) >= 6]
         return float(est[min(near, key=int)]) if near else None
 
+
+
+def _esplora_tx(t):
+    """Whether t has the shape of an Esplora transaction, as far as the wallet reads it."""
+    def hex_id(x):
+        return isinstance(x, str) and len(x) == 64 and all(ch in '0123456789abcdef' for ch in x)
+    try:
+        st = t['status']
+        return (hex_id(t['txid']) and isinstance(t['weight'], int) and isinstance(st, dict)
+                and (not st.get('confirmed') or isinstance(st.get('block_height'), int) and hex_id(st.get('block_hash')))
+                and all(isinstance(o['value'], int) and isinstance(o['scriptpubkey'], str) for o in t['vout'])
+                and all(isinstance(i, dict) for i in t['vin']))
+    except (KeyError, TypeError):
+        return False
 
 
 class Failover:
@@ -366,6 +407,8 @@ class Failover:
     def genesis(self): return self._try('genesis')
     def history(self, spks, start=0): return self._try('history', spks, start)
     def tx_hex(self, txid, block=None): return self._try('tx_hex', txid, block)
+    def unspent(self, txid, vout): return self._try('unspent', txid, vout)
+    def sources(self): return [self.first, self.backup]
     def broadcast(self, raw): return self._try('broadcast', raw)
     def fee_rate(self): return self._try('fee_rate')
     def first_block(self): return 0
@@ -373,6 +416,11 @@ class Failover:
 
     def describe(self):
         return f'{self.first.describe()} ({public_url(self.backup.url)} when it does not answer)'
+
+
+def sources(node):
+    """Every server behind a source: the first and the backup of a Failover, else the source itself."""
+    return node.sources() if isinstance(node, Failover) else [node]
 
 
 def network_of(node):

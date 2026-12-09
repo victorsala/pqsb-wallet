@@ -3,17 +3,19 @@
 New 12 words in a temporary folder each run: receive, balances, the errors before signing, a spend with change, a spend
 of all, the one-spend rule, a vault paid twice, a vault paid after its spend, a restore from the words alone, and the
 same wallet read from an Esplora server (tests/esplora_fake.py) instead of the node."""
+import fcntl
 import json
 import math
 import os
 import shutil
 import tempfile
+import time
 
 from pqsbw import bip39
-from pqsbw.chain import Bitcoind, ChainError, Esplora, Failover, network_of
+from pqsbw.chain import Bitcoind, ChainError, Esplora, Failover, _esplora_tx, network_of
 from pqsbw.wallet import GAP, RESTORE_GAP, Wallet, WalletError
 from qsb2 import p2wsh_tags
-from qsb2.tx import parse_tx
+from qsb2.tx import Input, Tx, parse_tx
 
 node = Bitcoind(os.environ.get('REGTEST_RPC', 'http://127.0.0.1:18443'),
                 cookie=os.environ.get('REGTEST_COOKIE') or
@@ -71,6 +73,49 @@ class Liar:
         tx = parse_tx(bytes.fromhex(self.node.tx_hex(txid, block)))
         tx.outputs = [(v * self.times if spk == self.spk else v, spk) for v, spk in tx.outputs]
         return tx.serialize().hex()
+
+    def __getattr__(self, name):
+        return getattr(self.node, name)
+
+
+class Inventor:
+    """A chain source that shows a coin nobody paid: `tx` pays the script, confirmed at the tip."""
+    def __init__(self, node, spk, tx):
+        self.node, self.spk, self.tx = node, spk, tx
+
+    def history(self, spks, start=0):
+        h = self.node.history(spks, start)
+        if self.spk in h:
+            tip = self.node.tip()
+            h[self.spk].append(dict(txid=self.tx.txid(), vout=0, value=self.tx.outputs[0][0], height=tip,
+                                    block=self.node.call('getblockhash', tip), time=int(time.time()), spent_by=None,
+                                    spent_height=None, spent_time=None))
+        return h
+
+    def tx_hex(self, txid, block=None):
+        return self.tx.serialize().hex() if txid == self.tx.txid() else self.node.tx_hex(txid, block)
+
+    def unspent(self, txid, vout):
+        if txid == self.tx.txid():
+            return dict(value=self.tx.outputs[vout][0], script=self.tx.outputs[vout][1].hex(), confirmed=True)
+        return self.node.unspent(txid, vout)
+
+    def __getattr__(self, name):
+        return getattr(self.node, name)
+
+
+class Forger:
+    """A chain source that says the coin of one script was spent by `tx`, which it made up."""
+    def __init__(self, node, spk, tx):
+        self.node, self.spk, self.tx = node, spk, tx
+
+    def history(self, spks, start=0):
+        h = self.node.history(spks, start)
+        for c in h.get(self.spk, []):
+            c.update(spent_by=self.tx.txid(), spent_height=c['height'], spent_time=c['time'],
+                     spent_tx=dict(hex=self.tx.serialize().hex(), vsize=self.tx.vsize(),
+                                   outputs=[(v, s.hex(), None) for v, s in self.tx.outputs]))
+        return h
 
     def __getattr__(self, name):
         return getattr(self.node, name)
@@ -293,6 +338,10 @@ def main():
             except ChainError as x:
                 assert 'cannot reach the Esplora server' in str(x), x
             assert network_of(ex) == network_of(node) == 'regtest'      # block 0 says which chain a source is on
+            good = {'txid': 'ab' * 32, 'weight': 800, 'vin': [{}], 'vout': [{'value': 1, 'scriptpubkey': '00'}],
+                    'status': {'confirmed': True, 'block_height': 5, 'block_hash': 'cd' * 32}}
+            assert _esplora_tx(good) and not _esplora_tx(dict(good, status=dict(good['status'], block_height='x')))
+            assert not _esplora_tx(dict(good, txid='zz')) and not _esplora_tx({'txid': 'ab' * 32})
             fo = Failover(Esplora('http://127.0.0.1:9', 'regtest'), ex)    # the first does not answer: the backup does
             assert fo.tip() == node.tip() and norm(fo.history(spks, w.birth)) == norm(node.history(spks, w.birth))
             try:                                            # a refusal is an answer: not passed to the backup
@@ -362,6 +411,52 @@ def main():
         Wallet.create(os.path.join(tmp, 'f'), 'regtest', pe, restore=True)
         assert Wallet(os.path.join(tmp, 'f'), node).scan()['total']['confirmed'] == 1_520_000
         print('new addresses stop at GAP - 1 unpaid, and a restore looks further: ok')
+
+        # a coin made up by the first server of a Failover: the backup does not show it, so nothing is signed; with
+        # both servers honest, it signs
+        made = Tx(2, 0)
+        made.inputs.append(Input('11' * 32, 0))
+        made.outputs.append((5_000_000, we.spk(5)))
+        wi = Wallet(os.path.join(tmp, 'e'), Failover(Inventor(node, we.spk(5), made), node))
+        assert wi.vault(5)['status'] == 'protected' and wi.vault(5)['balance'] == 5_000_000
+        refused(lambda: wi.spend(5, [(to, 1_000_000)]), 'does not show the coin of vault 5 confirmed and unspent')
+        assert we.record(5) is None and we.vault(5)['status'] == 'waiting'
+        rf = Wallet(os.path.join(tmp, 'e'), Failover(node, node)).spend(far, [(to, None)])
+        assert rf['amount'] == 20_000 - rf['fee'], rf
+        we.broadcast(far)
+        mine()
+        print('a coin one server makes up is not signed: ok')
+
+        # a restore whose source says a coin was spent, by a transaction it made up: its witness does not pass the
+        # vault's script, so no record is written, and an honest source shows the coin as it is
+        c18 = we.vault(GAP - 2)['coins'][0]
+        forged = Tx(2, 0)
+        forged.inputs.append(Input(c18['txid'], c18['vout'], witness=[bytes(71), we.lock(GAP - 2).script]))
+        forged.outputs.append((1_400_000, bytes.fromhex('0014' + '22' * 20)))
+        Wallet.create(os.path.join(tmp, 'g'), 'regtest', pe, restore=True)
+        wg = Wallet(os.path.join(tmp, 'g'), Forger(node, we.spk(GAP - 2), forged))
+        assert wg.scan()['vaults'][GAP - 2]['status'] == 'elsewhere' and wg.record(GAP - 2) is None
+        assert Wallet(os.path.join(tmp, 'g'), node).vault(GAP - 2)['status'] == 'protected'
+        t0 = time.time()
+        assert Wallet(os.path.join(tmp, 'g'), node)._signed_with_words(far, we.vault(far)['coins'][0]) is not None
+        print(f'a spend a source makes up is not adopted: ok (a real one checked in {time.time() - t0:.2f} s)')
+
+        # job files left by a signing whose process died hold a vault's secrets: opening the wallet removes them,
+        # except while that vault is being signed (its lock is held)
+        left, busy = (os.path.join(tmp, 'e', 'vaults', f'{n}.jobs') for n in (3, 4))
+        for jd in (left, busy):
+            os.makedirs(jd, mode=0o700)
+            open(os.path.join(jd, 'x.qsbjob'), 'w').write('secret')
+        fd = os.open(os.path.join(tmp, 'e', 'vaults', '4.lock'), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            Wallet(os.path.join(tmp, 'e'), node)
+        finally:
+            os.close(fd)
+        assert not os.path.exists(left) and os.path.exists(os.path.join(busy, 'x.qsbjob'))
+        Wallet(os.path.join(tmp, 'e'), node)
+        assert not os.path.exists(busy)
+        print('job files left behind are removed on opening: ok')
 
         # another phrase sees none of it
         Wallet.create(os.path.join(tmp, 'c'), 'regtest', bip39.new_phrase())
