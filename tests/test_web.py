@@ -22,21 +22,34 @@ from tests.test_regtest import faucet, fund, mine, node
 
 
 class Client:
+    """A browser: it opens the page with the address of web-url.txt, and keeps the session cookie that gives."""
     def __init__(self, site):
         self.site = site
         self.extra = ''                     # more cookies: the preferences
         self.set = []                       # the cookies of the last answer
+        self.host = site.hosts[0]
+        self.sid = ''
+        self.enter()
+
+    def enter(self):
+        host, token = web.read_url(self.site.url_file)
+        assert host == self.site.hosts[0], host
+        code, where, _ = self.go('GET', f'/?t={token}', token=False)
+        got = [x for x in self.set if x.startswith(f'{self.site.cookie()}=')]
+        assert (code, where) == (303, '/') and len(got) == 1 and 'HttpOnly; SameSite=Strict' in got[0], (code, where, self.set)
+        self.sid = got[0].split(';')[0].split('=', 1)[1]
+        return token
 
     def go(self, method, path, form=None, token=True):
         port = self.site.port
         c = http.client.HTTPConnection('127.0.0.1', port, timeout=900)
-        h = {'Host': f'127.0.0.1:{port}', 'Cookie': (f'{self.site.cookie()}={self.site.token}' if token else 'x=1') + self.extra}
+        h = {'Host': self.host, 'Cookie': (f'{self.site.cookie()}={self.sid}' if token else 'x=1') + self.extra}
         body = None
         if form is not None:                # the network of the page the form is on, as _csrf writes it
             net = re.search(r'pqsbw_net=(\w+)', self.extra)
             net = self.site.apps[net.group(1) if net and net.group(1) in self.site.apps else self.site.default].network
             body = urllib.parse.urlencode({'csrf': self.site.csrf, 'page_net': net, **form})
-            h.update({'Content-Type': 'application/x-www-form-urlencoded', 'Origin': f'http://127.0.0.1:{port}'})
+            h.update({'Content-Type': 'application/x-www-form-urlencoded', 'Origin': f'http://{self.host}'})
         c.request(method, path, body, h)
         r = c.getresponse()
         self.set = r.msg.get_all('Set-Cookie') or []
@@ -80,11 +93,13 @@ def main():
     try:
         os.makedirs(d, mode=0o700)
         app = web.App(d, 'regtest', node, default=lambda: node)
-        site = web.Site([app], 0)
+        site = web.Site([app], 0, url_file=os.path.join(tmp, 'web-url.txt'))
         web.Handler.site = site
         httpd = ThreadingHTTPServer(('127.0.0.1', 0), web.Handler)
         site.port = httpd.server_address[1]
+        site.new_url()
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        assert site.hosts == [f'pqsbw.localhost:{site.port}'] and web.read_url(site.url_file)[0] == site.hosts[0]
         c = Client(site)
 
         # no wallet: the welcome page, and every other page sends there
@@ -142,7 +157,7 @@ def main():
             raise AssertionError('listening on 0.0.0.0 was not refused')
         k = http.client.HTTPConnection('127.0.0.1', site.port, timeout=10)    # a length that is no length: refused
         k.putrequest('POST', '/rescan', skip_host=True)
-        for name, value in (('Host', f'127.0.0.1:{site.port}'), ('Cookie', f'{site.cookie()}={site.token}'),
+        for name, value in (('Host', c.host), ('Cookie', f'{site.cookie()}={c.sid}'),
                             ('Content-Length', '-1')):
             k.putheader(name, value)
         k.endheaders()
@@ -453,14 +468,42 @@ def main():
         c.extra = ''
         print('mainnet: ok')
 
-        # logging out: the token's cookie goes; with no token, a page that says where the address is
+        # the address works once: it opens a session, and the file then holds the next one; the old one says so
+        used = c.enter()
+        assert web.read_url(site.url_file)[1] != used
+        code, _, body = c.go('GET', f'/?t={used}', token=False)
+        assert code == 403 and 'That address was used already' in body and 'web-url.txt' in body, body
+        assert c.get(f'/?t={used}')[:2] == (303, '/')       # with a session open, an old address only goes home
+        now = web.read_url(site.url_file)[1]
+        assert c.go('GET', f'/?t={now}%C3%A9', token=False)[0] == 403          # not the token, and no crash
+        assert c.go('GET', f'/?t={now[:-1]}', token=False)[0] == 403
+        other = Client(site)                                # ...and a wrong one does not spend the right one
+        assert other.sid != c.sid and len(site.sessions) >= 2
+        # a name of its own: another host is refused, and the token is not spent by it
+        c.host = f'127.0.0.1:{site.port}'
+        now = web.read_url(site.url_file)[1]
+        assert c.get('/')[0] == 421 and c.go('GET', f'/?t={now}', token=False)[0] == 421
+        c.host = site.hosts[0]
+        assert web.read_url(site.url_file)[1] == now and c.get('/')[0] == 200
+        # pqsbw url: a new token, and the one before stops working
+        fresh = web.write_url(site.url_file, site.hosts[0])
+        assert fresh.startswith(f'http://pqsbw.localhost:{site.port}/?t=')
+        assert c.go('GET', f'/?t={now}', token=False)[0] == 403 and c.go('GET', fresh[len(f'http://{site.hosts[0]}'):], token=False)[0] == 303
+        # a session unused for SESSION_IDLE ends
+        site.sessions[other.sid] -= web.SESSION_IDLE + 1
+        assert other.get('/')[0] == 403 and other.sid not in site.sessions
+        print('the address works once, a name of its own, sessions that end: ok')
+
+        # logging out: the session ends on the server too, so the old cookie opens nothing; other sessions stay
+        third = Client(site)
         code, where, _ = c.post('/logout', {})
         assert (code, where) == (303, '/?out=1') and any(x.startswith(f'{site.cookie()}=;') and 'Max-Age=0' in x for x in c.set), c.set
+        assert c.sid not in site.sessions and c.get('/history')[0] == 403 and c.post('/rescan', {})[0] == 403
+        assert third.get('/')[0] == 200
         code, _, body = c.go('GET', '/?out=1', token=False)
         assert code == 403 and 'You logged out' in body and 'web-url.txt' in body and 'Confirmed balance' not in body, body
         assert c.go('GET', '/history', token=False)[0] == 403 and c.go('POST', '/rescan', {}, token=False)[0] == 403
         assert c.go('GET', '/style.css', token=False)[0] == 200
-        assert c.go('GET', f'/?t={site.token}%C3%A9', token=False)[0] == 403          # not the token, and no crash
         print('logout: ok')
 
         # a folder with the spends of another wallet takes no new words

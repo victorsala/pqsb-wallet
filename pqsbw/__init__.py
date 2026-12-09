@@ -6,7 +6,7 @@ import sys
 
 from .config import pqsb_app
 
-VERSION = '0.8.5'
+VERSION = '0.8.6'
 PQSB_APP = pqsb_app()
 if PQSB_APP not in sys.path:
     sys.path.insert(0, PQSB_APP)

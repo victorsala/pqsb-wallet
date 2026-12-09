@@ -1,13 +1,15 @@
 """The wallet's web page: python3 -m pqsbw serve. It listens where pqsbw/config.py says (127.0.0.1 by default).
 
-A token in the first URL (written to web-url.txt, 600, in the data folder) sets a cookie; every request needs it, and a Host the
-config does not list is refused. No JavaScript: the Content-Security-Policy allows none. The lock secrets are never on a
+The address of the page (http://pqsbw.localhost:PORT, a name of its own, so its cookie goes to no other local service)
+carries a token, written to web-url.txt (600) in the data folder. It works once: it opens a session, kept in memory,
+that ends after SESSION_IDLE unused, on logging out or when the page restarts; the file then holds the next token. A
+Host the config does not list is refused. No JavaScript: the Content-Security-Policy allows none. The lock secrets are never on a
 page. The 12 words are on one only when a new wallet is made, and when the one taking it off this machine asks to see
 them.
 
 One page serves every network of the config (Site), each with its own wallet, folder and node (App). Preferences, at
 the top of every page, picks the network, the language (English or Catalan, pqsbw/i18n.py) and the unit (sats or BTC),
-each kept in a cookie; it also logs out (the cookie of the token goes) and leads to closing the wallet.
+each kept in a cookie; it also logs out (the session ends) and leads to closing the wallet.
 
 With no wallet: make a new one (12 words, then three of them typed back) or import the 12 words (a restore: the vaults,
 balances and spends come back from the chain). With one, home has the totals and four big buttons (Receive, Send,
@@ -194,27 +196,84 @@ class App:
         return last
 
 
+SESSION_IDLE = 12 * 3600                # seconds a session lasts unused
+KEY_URL = re.compile(r'http://([^/\s]+)/\?t=([A-Za-z0-9_-]{24,})')
+
+
+def read_url(url_file):
+    """(host, token) of the address in url_file, or None."""
+    try:
+        with open(url_file, encoding='utf-8') as f:
+            m = KEY_URL.fullmatch(f.read().strip())
+    except (FileNotFoundError, UnicodeDecodeError):
+        return None
+    return m.groups() if m else None
+
+
+def write_url(url_file, host):
+    """A new address with a new token, written to url_file (600): the token before stops working. Returns it."""
+    url = f'http://{host}/?t={secrets.token_urlsafe(24)}'
+    _write_private(url_file, url + '\n')
+    return url
+
+
 class Site:
-    """What the networks' pages share: the port, the hosts a browser may write, the token and the language a visitor
-    has until they pick one. apps: one App a network, the first being where the page opens."""
-    def __init__(self, apps, port, token=None, hosts=None, lang='en'):
+    """What the networks' pages share: the port, the hosts a browser may write, the token's file, the sessions and the
+    language a visitor has until they pick one. apps: one App a network, the first being where the page opens."""
+    def __init__(self, apps, port, hosts=None, lang='en', url_file=None):
         self.apps = {a.network: a for a in apps}
         self.default = apps[0].network
         self.port = port
         self._hosts = list(hosts) if hosts else None
         self.lang = lang if lang in LANGS else 'en'
-        self.token = token or secrets.token_urlsafe(24)
-        self.csrf = hmac.new(self.token.encode(), b'csrf', 'sha256').hexdigest()
+        self.url_file = url_file
+        self.csrf = secrets.token_hex(32)           # the form token, for this run of the page
+        self.sessions = {}                          # session id: when it was last used (time.monotonic)
+        self._door = threading.Lock()
 
     @property
     def hosts(self):
-        """The host:port a browser may write; by default the page's port on 127.0.0.1 and localhost."""
-        return self._hosts or [f'127.0.0.1:{self.port}', f'localhost:{self.port}']
+        """The host:port a browser may write; by default only pqsbw.localhost and the page's port. Browsers send
+        the cookies of 127.0.0.1 or localhost to every port of it, so to any other local service; those of
+        pqsbw.localhost only here."""
+        return self._hosts or [f'pqsbw.localhost:{self.port}']
 
     def cookie(self):
-        """The token cookie's name, one a port: a browser keeps cookies by host, not port, so two pages on 127.0.0.1
-        would otherwise overwrite each other's."""
+        """The session cookie's name, one a port, so that two pages on one host do not overwrite each other's."""
         return f'pqsbw_{self.port}'
+
+    def new_url(self):
+        return write_url(self.url_file, self.hosts[0])
+
+    def enter(self, token):
+        """The token of url_file opens a session, once: its id, the next token written in the file. None if it is not
+        that token (used already, old, or made up)."""
+        with self._door:
+            now = read_url(self.url_file) if self.url_file else None
+            if not now or not same(token, now[1]):
+                return None
+            self.new_url()
+            sid = secrets.token_urlsafe(32)
+            self.sessions[sid] = time.monotonic()
+            return sid
+
+    def session(self, sid):
+        """Whether sid is a session still open; using it keeps it open SESSION_IDLE more."""
+        now = time.monotonic()
+        with self._door:
+            for s, last in list(self.sessions.items()):
+                if now - last > SESSION_IDLE:
+                    del self.sessions[s]
+            for s in self.sessions:
+                if same(s, sid):
+                    self.sessions[s] = now
+                    return True
+        return False
+
+    def leave(self, sid):
+        with self._door:
+            for s in [s for s in self.sessions if same(s, sid)]:
+                del self.sessions[s]
 
 
 def same(a, b):
@@ -239,9 +298,12 @@ class Handler(BaseHTTPRequestHandler):
     def _cookies(self):
         return cookies.SimpleCookie(self.headers.get('Cookie', ''))
 
-    def _authed(self):
+    def _sid(self):
         c, name = self._cookies(), self.site.cookie()
-        return name in c and same(c[name].value, self.site.token)
+        return c[name].value if name in c else ''
+
+    def _authed(self):
+        return self.site.session(self._sid())
 
     def _pick(self):
         """The preferences of the request, from its cookies: language, unit and network."""
@@ -320,13 +382,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(421, 'wrong host', 'text/plain')
         u = urllib.parse.urlsplit(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
-        if 't' in q and same(q['t'], self.site.token):
-            return self._redirect('/', [('Set-Cookie', f'{self.site.cookie()}={self.site.token}; HttpOnly; SameSite=Strict; Path=/')])
         if u.path == '/style.css':
             return self._send(200, CSS, 'text/css; charset=utf-8')
         self._pick()
+        if 't' in q:                        # the address with the token: a session, and the token is spent
+            sid = self.site.enter(q['t'])
+            if sid:
+                return self._redirect('/', [('Set-Cookie', f'{self.site.cookie()}={sid}; HttpOnly; SameSite=Strict; Path=/')])
+            if not self._authed():
+                return self.page_locked('used')
+            return self._redirect('/')
         if not self._authed():
-            return self.page_locked(q.get('out') == '1')
+            return self.page_locked('out' if q.get('out') == '1' else None)
         try:
             with self.app.lock:
                 p = u.path.rstrip('/') or '/'
@@ -390,6 +457,7 @@ class Handler(BaseHTTPRequestHandler):
             if p == ['preferences']:
                 return self.post_prefs(f)
             if p == ['logout']:
+                self.site.leave(self._sid())
                 return self._redirect('/?out=1', [('Set-Cookie', f'{self.site.cookie()}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')])
             if not self.app.lock.acquire(timeout=1):
                 return self._error(t('the wallet is busy (signing?): try again in a while'))
@@ -453,11 +521,13 @@ class Handler(BaseHTTPRequestHandler):
             self._error(t('internal error: see the service log'), 500)
 
     # ------------------------------------------------------------ preferences, and the page with no token
-    def page_locked(self, out=False):
-        msg = t('You logged out of this browser.') if out else t('This page needs its address with the token.')
+    def page_locked(self, why=None):
+        """why: 'out' (logged out), 'used' (a token used already, or old), None (no session, or it ended)."""
+        msg = {'out': t('You logged out of this browser.'),
+               'used': t('That address was used already: each one opens the page once.')}.get(why) or t('This page needs its address with the token.')
         self._html(403, t('PQSB wallet'),
                    f'<header><span class="brand">{e(t("PQSB wallet"))}</span></header><h1>{e(msg)}</h1>'
-                   f'<p class="mut">{e(t("To open the wallet, open its address with the token: the server writes it to web-url.txt in its data folder."))}</p>')
+                   f'<p class="mut">{e(t("To open the wallet, open the address in web-url.txt, in the data folder of the server. Each one works once, and the file then holds a new one. A session ends after 12 hours unused, on logging out or when the server restarts."))}</p>')
 
     def page_prefs(self, done=None, error=None, typed=None):
         def pick(name, current, items):     # items: (value, name shown, what it is)
@@ -486,7 +556,7 @@ class Handler(BaseHTTPRequestHandler):
                 f'<h2>{e(t("Unit"))}</h2>{units}<p class="hint">{e(t("Fees are always in sat/vB."))}</p>'
                 f'<button class="btn wide">{e(t("Save"))}</button></form>'
                 f'{self._chain_form(typed or {})}'
-                f'<h2>{e(t("Session"))}</h2><p class="mut">{e(t("Log out of this browser. To come back you will need the address with the token again."))}</p>'
+                f'<h2>{e(t("Session"))}</h2><p class="mut">{e(t("Log out of this browser: the session ends on the server too. To come back, open the address in web-url.txt again."))}</p>'
                 f'<form method="post" action="/logout">{self._csrf()}<button class="btn sec wide">{e(t("Log out"))}</button></form>'
                 f'{close}<p class="hint">pqsb-wallet {e(VERSION)}</p>')
         self._page(t('Preferences'), body)
@@ -1177,24 +1247,17 @@ def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', al
         os.makedirs(d, mode=0o700, exist_ok=True)
     os.makedirs(os.path.dirname(os.path.abspath(url_file)), mode=0o700, exist_ok=True)
     old = [os.path.join(d, 'web-url.txt') for _, d, *_ in wallets]      # up to 0.4 each network had its own page
-    token = None
-    for path in [url_file] + old[:1]:       # the same token after a restart: the browser's cookie stays good
-        try:
-            m = re.fullmatch(r'http://[^/]+/\?t=([A-Za-z0-9_-]{24,})', open(path).read().strip())
-        except FileNotFoundError:
-            continue
-        if m:
-            token = m.group(1)
-            break
-    site = Site([App(d, n, node, default) for n, d, node, default in wallets], port, token, hosts=hosts, lang=lang)
+    site = Site([App(d, n, node, default) for n, d, node, default in wallets], port, hosts=hosts, lang=lang,
+                url_file=url_file)
     Handler.site = site
     httpd = ThreadingHTTPServer((listen, port), Handler)
-    _write_private(url_file, f'http://{site.hosts[0]}/?t={site.token}\n')
+    site.new_url()                          # a new token at every start: sessions are in memory, and end with it
     for path in old:
         if os.path.abspath(path) != os.path.abspath(url_file) and os.path.exists(path):
             os.remove(path)
     nets = ', '.join(f'{a.network} ({"a wallet" if a.w else "no wallet yet"})' for a in site.apps.values())
-    print(f'listening on {listen}:{port} for {nets}; the URL with its token is in {url_file}', flush=True)
+    print(f'listening on {listen}:{port} for {nets}; the address with its token is in {url_file} (each one works once)',
+          flush=True)
 
     def stop(*_):
         stop_signing(site)

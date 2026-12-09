@@ -51,8 +51,13 @@ docker compose -f docker/compose.yaml up -d --build
 docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint url
 ```
 
-L'última ordre escriu l'adreça de la pàgina amb el seu token: obre-la amb un navegador del mateix ordinador. El token
-és la clau de la pàgina: no el comparteixis. La pàgina només escolta a `127.0.0.1:8771`. Per veure-la en català,
+L'última ordre escriu l'adreça de la pàgina, `http://pqsbw.localhost:8771/?t=…`: obre-la amb un navegador del mateix
+ordinador. El seu token serveix un sol cop: obre una sessió en aquell navegador, i després el fitxer té una adreça
+nova, així que torna a fer l'ordre per a un altre navegador o després de tancar la sessió. Una sessió s'acaba després
+de 12 hores sense fer-la servir, en tancar-la o quan la pàgina es reinicia. La pàgina només escolta a
+`127.0.0.1:8771`, amb un nom propi perquè la seva galeta no vagi a cap altre servei de l'ordinador. Firefox i Chrome
+coneixen `pqsbw.localhost`; Safari només des de macOS 26 (en un macOS més antic, afegeix la línia
+`127.0.0.1 pqsbw.localhost` a `/etc/hosts`). Per veure-la en català,
 posa `PQSBW_LANG: ca` a `docker/compose.yaml`, o tria «Català» a Preferències, a dalt de la pàgina.
 
 Llegeix la cadena del servidor Esplora de mempool.space, o sigui que funciona a l'instant i sense descarregar res
@@ -113,6 +118,7 @@ per a regtest o per llegir del teu node. `qrcode` és opcional i dibuixa els QR.
 ```bash
 export PQSB_APP=/camí/a/PQSB/pqai-btc-everything/implementation-app
 python3 -m pqsbw --network signet serve    # llegeix de mempool.space; diu on deixa l'adreça amb el token
+python3 -m pqsbw url                       # una adreça nova (cadascuna serveix un cop; l'anterior deixa de servir)
 ```
 
 La configuració (el node, la carpeta de dades, el port, l'idioma...) va per variables d'entorn o per
@@ -138,7 +144,7 @@ La configuració (el node, la carpeta de dades, el port, l'idioma...) va per var
 
 A `$PQSBW_DATA/<xarxa>/` (carpeta 700, fitxers 600): `seed.json` (les paraules, **en clar**), `state.json` (quantes
 adreces s'han donat) i `vaults/N.json` (la despesa signada del vault N, desada abans de mostrar-la). A `$PQSBW_DATA/`
-mateix, `web-url.txt`: l'adreça de la pàgina amb el token. Amb les paraules soles tornen els diners i l'historial; `vaults/*.json` només
+mateix, `web-url.txt`: la propera adreça de la pàgina amb el token (cadascuna serveix un sol cop). Amb les paraules soles tornen els diners i l'historial; `vaults/*.json` només
 importa per a una despesa signada i encara no confirmada. No hi tornis mai una còpia vella d'aquesta carpeta: restaura
 des de les paraules, quan totes les despeses estiguin confirmades. Per això tancar la cartera les espera.
 

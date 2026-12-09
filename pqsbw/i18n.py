@@ -181,8 +181,10 @@ CA = {
     'Network': 'Xarxa',
     'You logged out of this browser.': "Has tancat la sessió en aquest navegador.",
     'This page needs its address with the token.': "Aquesta pàgina necessita la seva adreça amb el token.",
-    'To open the wallet, open its address with the token: the server writes it to web-url.txt in its data folder.':
-        "Per obrir la cartera, obre la seva adreça amb el token: el servidor l'escriu a web-url.txt, a la seva carpeta de dades.",
+    'To open the wallet, open the address in web-url.txt, in the data folder of the server. Each one works once, and the file then holds a new one. A session ends after 12 hours unused, on logging out or when the server restarts.':
+        "Per obrir la cartera, obre l'adreça de web-url.txt, a la carpeta de dades del servidor. Cada adreça serveix un sol cop, i després el fitxer en té una de nova. Una sessió s'acaba després de 12 hores sense fer-la servir, en tancar-la o quan el servidor es reinicia.",
+    'That address was used already: each one opens the page once.':
+        'Aquesta adreça ja es va fer servir: cadascuna obre la pàgina un sol cop.',
     'a private test chain of this machine, with coins made on demand':
         "una cadena de proves privada d'aquesta màquina, amb monedes fetes quan cal",
     'the public test network: its coins have no value': 'la xarxa de proves pública: les seves monedes no tenen valor',
@@ -204,8 +206,8 @@ CA = {
     'Fees are always in sat/vB.': 'Les comissions sempre van en sat/vB.',
     'Save': 'Desa',
     'Session': 'Sessió',
-    'Log out of this browser. To come back you will need the address with the token again.':
-        "Tanca la sessió en aquest navegador. Per tornar-hi necessitaràs un altre cop l'adreça amb el token.",
+    'Log out of this browser: the session ends on the server too. To come back, open the address in web-url.txt again.':
+        "Tanca la sessió en aquest navegador: també s'acaba al servidor. Per tornar-hi, obre un altre cop l'adreça de web-url.txt.",
     'Log out': 'Tanca la sessió',
     'Connected: it reads the chain from {where}.': 'Connectada: ara llegeix la cadena des de: {where}.',
     'Chain server': 'Servidor de la cadena',

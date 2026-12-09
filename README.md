@@ -49,8 +49,12 @@ docker compose -f docker/compose.yaml up -d --build
 docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint url
 ```
 
-The last command prints the page's address with its token: open it in a browser on the same machine. The token is
-the key to the page, so keep it to yourself. The page listens on `127.0.0.1:8771` only.
+The last command prints the page's address, `http://pqsbw.localhost:8771/?t=…`: open it in a browser on the same
+machine. Its token works once: it opens a session in that browser, and the file then holds a new address, so run the
+command again for another browser or after logging out. A session ends after 12 hours unused, on logging out, or when
+the page restarts. The page listens on `127.0.0.1:8771` only, under a name of its own so that its cookie goes to no
+other service of this machine. Firefox and Chrome know `pqsbw.localhost`; Safari only from macOS 26 (on an older
+macOS, add the line `127.0.0.1 pqsbw.localhost` to `/etc/hosts`).
 
 It reads the chain from mempool.space's Esplora server, so it works at once, with nothing to download (see [Where it
 reads the chain](#where-it-reads-the-chain)). Signet coins are free: ask a signet faucet for some and pay them to the
@@ -107,7 +111,8 @@ QR codes.
 
 ```bash
 export PQSB_APP=/path/to/PQSB/pqai-btc-everything/implementation-app
-python3 -m pqsbw --network signet serve    # reads mempool.space; prints where the URL with its token is written
+python3 -m pqsbw --network signet serve    # reads mempool.space; prints where the address with its token is written
+python3 -m pqsbw url                       # a new address (each one works once; the one before stops working)
 ```
 
 `tools/signet.sh start` runs a pruned signet node of your own in `~/signet`, and `tools/regtest.sh start` a regtest
@@ -130,7 +135,7 @@ names), else a default. The full list is at the top of [pqsbw/config.py](pqsbw/c
 | `PQSBW_PORT` | 8770 regtest, 8771 signet, 8772 mainnet (the network the page opens on) | the page's port |
 | `PQSBW_LISTEN` | `127.0.0.1` | the address the page listens on |
 | `PQSBW_ALLOW_REMOTE` | `false` | `true` to let `PQSBW_LISTEN` be other than this machine: the page is plain HTTP, so only with something else keeping it private (the Docker image sets it, and its compose file publishes the port on 127.0.0.1 only) |
-| `PQSBW_HOSTS` | `127.0.0.1:<port>,localhost:<port>` | the host:port the browser writes; others are refused |
+| `PQSBW_HOSTS` | `pqsbw.localhost:<port>` | the host:port the browser writes; others are refused. The first goes in the address. `127.0.0.1:<port>` works in every browser, but the page's cookie then also goes to every other service on 127.0.0.1 |
 | `PQSBW_LANG` | `en` | `en` or `ca`, until the visitor picks one in Preferences |
 | `PQSB_APP` | `~/src/PQSB/pqai-btc-everything/implementation-app` | Espresso's code |
 
@@ -175,7 +180,7 @@ The page has no TLS: keep it on localhost or behind a tunnel, never open on a ne
 
 In `$PQSBW_DATA/<network>/` (mode 700, every file 600): `seed.json` (the words, **in clear**), `state.json` (how many
 addresses were given) and `vaults/N.json` (the signed spend of vault N, written before it is shown). In `$PQSBW_DATA/`
-itself, `web-url.txt`: the page's address with its token. With the words alone the coins and the history come back; `vaults/*.json` only
+itself, `web-url.txt`: the page's next address with its token (each one works once). With the words alone the coins and the history come back; `vaults/*.json` only
 matters for a spend signed and not yet confirmed. Never put back an old copy of this folder: restore from the words,
 once every spend is confirmed. That is also why closing the wallet waits for them.
 

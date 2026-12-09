@@ -20,7 +20,7 @@ file, the settings of one network go in a table of its name:
     rpc = "http://127.0.0.1:38332"            # PQSBW_RPC, for chain = "bitcoind": your own node
     cookie = "/srv/signet/signet/.cookie"     # PQSBW_COOKIE; or rpc_user and rpc_password (PQSBW_RPC_USER, ..._PASSWORD)
     port = 8771                               # PQSBW_PORT
-    hosts = ["127.0.0.1:8771", "localhost:8771"]    # PQSBW_HOSTS, comma separated: host:port as the browser writes it
+    hosts = ["pqsbw.localhost:8771"]          # PQSBW_HOSTS, comma separated: host:port as the browser writes it
 
 The page offers the networks of `networks` (by default only the one of --network, or PQSBW_NETWORK), on one port, and
 opens on the one of --network; port and hosts may also go at the top of the file. The environment applies to the
@@ -120,6 +120,5 @@ class Config:
         self.cookie = os.path.expanduser(cookie) if cookie else None
         self.port = int(own('PQSBW_PORT', 'port', f.get('port') or PAGE_PORT[network]))
         hosts = env('PQSBW_HOSTS')
-        hosts = (hosts.split(',') if hosts else net.get('hosts') or f.get('hosts') or
-                 [f'127.0.0.1:{self.port}', f'localhost:{self.port}'])
+        hosts = (hosts.split(',') if hosts else net.get('hosts') or f.get('hosts') or [f'pqsbw.localhost:{self.port}'])
         self.hosts = [h.strip() for h in hosts if h.strip()]

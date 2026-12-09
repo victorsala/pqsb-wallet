@@ -21,7 +21,7 @@ ticked.
 | `pqsbw/wallet.py` | vaults, statuses, totals, history, receiving, planning and signing a spend, restoring, closing |
 | `pqsbw/chain.py` | where the wallet reads the chain: `Esplora` (the default on signet, with `Failover` to a backup) or `Bitcoind`; `connect()` picks a wallet's |
 | `tests/esplora_fake.py` | an Esplora server over the regtest node, so the tests run the wallet against both sources |
-| `pqsbw/web.py` | the page: `Site` (port, token, hosts) serves one `App` a network (its wallet and node); `pqsbw/style.css` its only style sheet; `pqsbw/i18n.py` the Catalan of every text, and amounts in sats or BTC |
+| `pqsbw/web.py` | the page: `Site` (port, hosts, the token's file, the sessions) serves one `App` a network (its wallet and node); `pqsbw/style.css` its only style sheet; `pqsbw/i18n.py` the Catalan of every text, and amounts in sats or BTC |
 | `pqsbw/__main__.py` | the command line (`python3 -m pqsbw --help`) |
 | `tests/` | `test_derive` (derivation and its frozen vectors), `test_regtest` (the whole wallet), `test_web` (the page) |
 | `tools/` | `regtest.sh` and `signet.sh`: a node for the wallet, started, stopped and spoken to (`cli`) |
@@ -54,8 +54,10 @@ test in `test_regtest` (the wallet) or `test_web` (the page). In the container: 
 - **Standard library only**, plus `qrcode` (optional, for the QR) and PQSB's `qsb2`. Ask before adding anything.
 - **No JavaScript.** The Content-Security-Policy allows none, and that is a decision, not an omission: rows open with
   `<details>`, menus are lists of links, an id is copied by selecting it with one click (`user-select: all`).
-- **The page's defences:** the token cookie (named by port: `pqsbw_<port>`), the Host header against the configured
-  hosts, the Origin of every POST, a CSRF field. `Referrer-Policy: same-origin` is needed: with `no-referrer`
+- **The page's defences:** a token in the address that works once and opens a session (`Site.enter`), kept in
+  memory, that ends after `SESSION_IDLE` unused, on logging out or on a restart; its cookie (named by port:
+  `pqsbw_<port>`) under a name of its own, `pqsbw.localhost`, so that no other local service gets it; the Host header
+  against the configured hosts, the Origin of every POST, a CSRF field. `Referrer-Policy: same-origin` is needed: with `no-referrer`
   browsers send `Origin: null` and the forms fail. Everything written into the HTML goes through `e()`. No inline
   `style=` either: the CSP blocks it, so a class in `style.css`.
 - **A GET changes nothing.** It shows; a POST (with its CSRF field) acts. Receive shows an address already handed

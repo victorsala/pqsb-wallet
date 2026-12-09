@@ -1,5 +1,16 @@
 # Changes
 
+## 0.8.6
+
+Opening the page:
+
+- The page has a name of its own, `http://pqsbw.localhost:8771`, and by default it refuses any other. A browser sends
+  the cookies of 127.0.0.1 or localhost to every port, so to any other local service; those of `pqsbw.localhost`
+  only to the page. Firefox and Chrome know the name; Safari only from macOS 26 (else a line in `/etc/hosts`).
+- The token of the address works once. It opens a session, kept in memory, that ends after 12 hours unused, on
+  logging out (on the server too, not only in the browser) or when the page restarts. `web-url.txt` then holds the
+  next address, and `pqsbw url` makes a new one (the one before stops working).
+
 ## 0.8.5
 
 The page:

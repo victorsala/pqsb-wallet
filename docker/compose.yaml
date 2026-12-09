@@ -9,7 +9,7 @@ name: pqsb-wallet
 
 services:
   wallet:
-    image: pqsb-wallet:0.8.5
+    image: pqsb-wallet:0.8.6
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -18,7 +18,7 @@ services:
       PQSBW_NETWORK: signet
       PQSBW_NETWORKS: signet,mainnet                 # the networks the page offers (regtest needs a node of its own)
       PQSBW_PORT: "8771"
-      PQSBW_HOSTS: "127.0.0.1:8771,localhost:8771"   # as the browser writes it: change both if you change the port
+      PQSBW_HOSTS: "pqsbw.localhost:8771"            # as the browser writes it: change it if you change the port
       PQSBW_LANG: en                                 # or ca
     volumes:
       - wallet:/data
