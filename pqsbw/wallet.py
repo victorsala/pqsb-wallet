@@ -93,13 +93,17 @@ class Wallet:
 
     def _open(self, phrase, pub, old):
         phrase = bip39.check(phrase)            # ValueError: not 12 words of BIP39, or a wrong checksum
-        if old and old.get('passphrase'):
-            raise WalletError(f'{self.dir}: a wallet with a BIP39 passphrase, which this version does not open')
+        if old and old.get('passphrase'):       # it would open with another seed, and the passphrase go with seed.json
+            raise WalletError('a wallet with a BIP39 passphrase, which this version does not open: version 0.8.9 opens '
+                              'it, to send its money to a new wallet')
         seed = bip39.seed(phrase)
         right = (hmac.compare_digest(words_check(seed), str(pub.get('check', ''))) if pub else
-                 hmac.compare_digest(phrase.encode(), bip39.normalize(old['phrase']).encode()))
+                 hmac.compare_digest(phrase.encode(), bip39.normalize(str(old.get('phrase', ''))).encode()))
         if not right:
             raise WalletError('those are not the 12 words of this wallet')
+        if pub and old and not hmac.compare_digest(phrase.encode(), bip39.normalize(str(old.get('phrase', ''))).encode()):
+            raise WalletError('this folder holds two wallets: wallet.json, of these words, and a seed.json of 0.8.9 or '
+                              'before with other words. Nothing was changed: move seed.json away, and keep its words')
         if old:                                 # up to 0.8.9 the words were on the disk: they leave it now
             self.store.migrate(pub or dict({k: v for k, v in old.items() if k != 'phrase'}, check=words_check(seed)))
         self._seed, self._words = seed, phrase.split()
@@ -121,11 +125,21 @@ class Wallet:
         FileStore(datadir).create(d, dict(issued=0, adopt=True) if restore else dict(issued=0))
 
     def check_words(self, typed):
-        """Whether typed, {position (from 0): word}, are those words of this wallet: three, say, to confirm a spend."""
+        """Whether typed, {position (from 0): word}, are those words of this wallet: three, say, to confirm a spend.
+        Every one is compared, the wrong ones too: the time it takes says nothing of which."""
         words = self._words or ()
-        return bool(typed) and all(0 <= k < len(words) and hmac.compare_digest(bip39.normalize(str(w)).encode(),
-                                                                              words[k].encode())
-                                   for k, w in typed.items())
+        ok = bool(typed)
+        for k, w in typed.items():
+            right = words[k] if isinstance(k, int) and 0 <= k < len(words) else ''
+            ok &= bool(right) & hmac.compare_digest(bip39.normalize(str(w)).encode(), right.encode())
+        return ok
+
+    def _same_wallet(self):
+        """Before what writes to the folder: it still holds the wallet of these words. Another process (the command
+        line) may have closed it, and put another wallet there, since this one was opened."""
+        if self._seed is not None and not hmac.compare_digest(str((self.store.public() or {}).get('check', '')),
+                                                              words_check(self._seed)):
+            raise WalletError('this wallet was closed, or another took its place, since it was opened: open it again')
 
     def unsettled(self, s=None):
         """The vaults whose spend this copy signed but the chain does not hold firmly yet, as two lists of indexes:
@@ -232,6 +246,7 @@ class Wallet:
         """Hand out the next vault: never handed out before, never paid and never signed (a wallet restored from its
         words starts at 0 and learns the rest from the chain). Its index."""
         def take(st):
+            self._same_wallet()
             i = st['issued']
             st['issued'] = i + 1
             return i
@@ -259,6 +274,7 @@ class Wallet:
         """Every vault from 0 up to GAP past the last one used or handed out, with its coins and status, the totals and
         the history. RESTORE_GAP instead of GAP at the first scan after an import, and with deep: coins paid far past
         the last vault used (by a wallet that gave out more addresses than GAP in a row) show up then."""
+        self._same_wallet()                                 # it may write: the state, records rebuilt from the chain
         records = self._records()
         adopt = self._state().get('adopt', False)
         gap = RESTORE_GAP if adopt or deep else GAP
@@ -625,6 +641,7 @@ class Wallet:
         the plan made now must be the same. high_fee_ok: a yes to a high fee (plan's high_fee)."""
         lock = self.lock(i)
         with self.store.vault_lock(i), self._signs(i):
+            self._same_wallet()
             p = self.plan(i, pays, fee_rate)                # again under the lock: nothing signed it meanwhile
             if expect is not None and plan_id(p) != expect:
                 raise WalletError('the spend is not the one you checked: the chain or the fee changed meanwhile. '

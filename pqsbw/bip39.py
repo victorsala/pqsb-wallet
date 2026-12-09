@@ -42,10 +42,10 @@ def check(phrase):
     if len(words) != 12:
         raise ValueError('a phrase has 12 words')
     index = {w: i for i, w in enumerate(wordlist())}
-    try:
-        bits = sum(index[w] << (11 * (11 - i)) for i, w in enumerate(words))
-    except KeyError as e:
-        raise ValueError(f'not a BIP39 word: {e.args[0]}') from None
+    for n, w in enumerate(words):           # by its place, not the word: a wrong one is mostly one of yours, mistyped
+        if w not in index:
+            raise ValueError(f'word {n + 1} is not in the BIP39 list')
+    bits = sum(index[w] << (11 * (11 - i)) for i, w in enumerate(words))
     entropy = (bits >> 4).to_bytes(16, 'big')
     if bits & 15 != hashlib.sha256(entropy).digest()[0] >> 4:
         raise ValueError('the checksum does not match: a word is wrong')

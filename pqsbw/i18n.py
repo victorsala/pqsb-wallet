@@ -170,7 +170,7 @@ CA = {
     'write the 12 words': 'cal escriure 12 paraules',
     'the checksum does not match: a word is wrong or out of place':
         'la suma de control no quadra: hi ha una paraula errònia o fora de lloc',
-    '«{w}» is not in the BIP39 word list': '«{w}» no és a la llista de paraules BIP39',
+    'Word {n} is not in the BIP39 word list': 'La paraula {n} no és a la llista de paraules BIP39',
     # dates
     'No date': 'Sense data',
     'Today': 'Avui',
@@ -200,9 +200,10 @@ CA = {
     'The money stays on the chain.':
         "Tancar la cartera l'esborra d'aquest servidor (els registres de les seves despeses), un cop demostres que "
         "tens les paraules. Els diners es queden a la cadena.",
-    'Lock it: this browser forgets the 12 words, and asks for them again. It also happens after 30 minutes unused.':
-        "Bloqueja-la: aquest navegador n'oblida les 12 paraules, i te les torna a demanar. També passa sol després de "
-        "30 minuts sense fer-la servir.",
+    'Lock it: this browser stops using the 12 words, and asks for them again. It also happens after 30 minutes unused, '
+    'and 8 hours after you typed them.':
+        "Bloqueja-la: aquest navegador deixa de fer servir les 12 paraules, i te les torna a demanar. També passa sol "
+        "després de 30 minuts sense fer-la servir, i 8 hores després d'haver-les escrit.",
     'Lock the wallet': 'Bloqueja la cartera',
     'Each network has its own wallet and its own words.': 'Cada xarxa té la seva cartera i les seves paraules.',
     'Language': 'Idioma',
@@ -389,21 +390,41 @@ CA = {
         "Apunta-les a mà, en ordre, i guarda-les fora de l'ordinador. Qui les tingui té els diners.",
     # opening the wallet with its words
     'Open the wallet': 'Obre la cartera',
-    'Type its 12 words. This server does not keep them: it holds them in memory while this browser uses the wallet, '
-    'and forgets them after 30 minutes unused, when you lock it or log out, and when the server restarts.':
-        "Escriu-ne les 12 paraules. Aquest servidor no les guarda: les té a la memòria mentre aquest navegador fa "
-        "servir la cartera, i les oblida després de 30 minuts sense fer-la servir, quan la bloqueges o tanques la "
-        "sessió, i quan el servidor es reinicia.",
+    'Type its 12 words, by hand: do not keep them in a file to paste. This server writes them nowhere. It holds them in '
+    'memory while this browser uses the wallet, and stops using them after 30 minutes unused, 8 hours after you typed '
+    'them, when you lock it and when you log out. They leave its memory for good when the server restarts.':
+        "Escriu-ne les 12 paraules, a mà: no les guardis en cap fitxer per enganxar-les. Aquest servidor no les escriu "
+        "enlloc. Les té a la memòria mentre aquest navegador fa servir la cartera, i les deixa de fer servir després "
+        "de 30 minuts sense fer-la servir, 8 hores després d'haver-les escrit, quan la bloqueges i quan tanques la "
+        "sessió. Surten del tot de la seva memòria quan el servidor es reinicia.",
     'This wallet comes from an earlier version, which kept its 12 words on this server. Once you type them here, that '
-    'copy is erased: from then on only you have them.':
+    'copy is erased from this disk (not from backups of it): from then on only you have them. Type them from your '
+    'paper, not from the screen: that also proves the paper is right.':
         "Aquesta cartera ve d'una versió anterior, que en guardava les 12 paraules en aquest servidor. Quan les "
-        "escriguis aquí, aquesta còpia s'esborrarà: a partir d'aleshores només les tindràs tu.",
+        "escriguis aquí, aquesta còpia s'esborrarà d'aquest disc (no de les còpies de seguretat que en tinguis): a "
+        "partir d'aleshores només les tindràs tu. Escriu-les des del paper, no des de la pantalla: així també "
+        "comproves que el paper és bo.",
     'Open': 'Obre',
     'those are not the 12 words of this wallet': "aquestes no són les 12 paraules d'aquesta cartera",
-    'Wallet locked: this browser forgot its words.': "Cartera bloquejada: aquest navegador n'ha oblidat les paraules.",
+    'Wallet locked: this browser no longer uses its words.':
+        'Cartera bloquejada: aquest navegador ja no en fa servir les paraules.',
+    'Words typed wrong {n} times in a row: this browser dropped the wallet. To open it again, type its 12 words.':
+        "Paraules equivocades {n} vegades seguides: aquest navegador ha deixat la cartera. Per tornar-la a obrir, "
+        "escriu-ne les 12 paraules.",
+    'this folder holds two wallets: wallet.json, of these words, and a seed.json of 0.8.9 or before with other words. '
+    'Nothing was changed: move seed.json away, and keep its words':
+        "aquesta carpeta té dues carteres: wallet.json, d'aquestes paraules, i un seed.json de la 0.8.9 o d'abans amb "
+        "unes altres paraules. No s'ha canviat res: treu seed.json d'aquí, i guarda'n les paraules",
+    'a wallet with a BIP39 passphrase, which this version does not open: version 0.8.9 opens it, to send its money to '
+    'a new wallet':
+        "una cartera amb contrasenya BIP39, que aquesta versió no obre: la 0.8.9 l'obre, per enviar-ne els diners a una "
+        "cartera nova",
     'Lock': 'Bloqueja',
     'To sign, type these three of your 12 words.': 'Per signar, escriu aquestes tres de les teves 12 paraules.',
     'A word is not the right one: nothing was signed.': "Alguna paraula no és la que toca: no s'ha signat res.",
+    'A word is not the right one: nothing changed.': "Alguna paraula no és la que toca: no s'ha canviat res.",
+    'To change it, open the wallet with its 12 words first.': 'Per canviar-lo, primer obre la cartera amb les 12 paraules.',
+    'To change it, type these three of your 12 words.': 'Per canviar-lo, escriu aquestes tres de les teves 12 paraules.',
     # home
     'Wallet created. You can receive now.': 'Cartera creada. Ja pots rebre.',
     'Wallet restored from the words: the vaults, the balances and the spends come from the chain.':

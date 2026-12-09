@@ -10,10 +10,12 @@ folder of 0.8.8 makes it the folder of 0.9.0, byte for byte. A folder of 0.9.0 i
 No node: only the files, and PQSB for the addresses."""
 import json
 import os
+import re
 import shutil
 import tempfile
 
 from pqsbw import bip39
+from pqsbw.core import store
 from pqsbw.core.store import FileStore
 from pqsbw.wallet import Wallet, WalletError
 
@@ -44,6 +46,21 @@ def keys(name, version='0.9.0'):
     """The keys of a file of an example, in their order: what the wallet writes keeps them (tests/test_regtest.py)."""
     with open(os.path.join(HERE, version, name)) as f:
         return list(json.load(f))
+
+
+def only_names(text):
+    """Whether every word in text, a file of the wallet, is one of its names or hex: the words of a phrase written in
+    it would stand out. Not a search for each word of the phrase: some of the names hold BIP39 words ("check",
+    "network" holds "work", "issued" holds "issue"), and so may a hex check ("fee"), which made such a test fail now
+    and then."""
+    names = {'scheme', 'pqsb', 'wallet', 'v', 'network', 'regtest', 'signet', 'mainnet', 'birth', 'created', 'check',
+             'issued', 'adopt', 'true', 'false'}
+    return all(w in names or set(w) <= set('abcdef') for w in re.findall(r'[a-z]+', text.lower()))
+
+
+def write(folder, name, data, indent=1):
+    with open(os.path.join(folder, name), 'w') as f:
+        f.write(json.dumps(data, indent=indent) + '\n')
 
 
 def refused(f, why):
@@ -131,16 +148,98 @@ def main():
         assert files(old) == ['seed.json'] and raw(old, 'seed.json') == raw(V088, 'seed.json')
         print('a record, and a wallet, written once: ok')
 
+        # a record or a wallet another process wrote a moment ago, between the look and the write: refused all the same
+        # (os.link), the first one kept, no file left behind
+        lexists = os.path.lexists
+        target = os.path.join(copy.path, 'vaults', '1.json')
+        os.path.lexists = lambda p: False if p == target else lexists(p)
+        try:
+            refused(lambda: copy.add_record(1, dict(recs[1], txid='00' * 32)), 'is already there')
+        finally:
+            os.path.lexists = lexists
+        same(copy.path, V090)
+        print('a record written at the same moment by another: refused, the first kept: ok')
+
+        # a migration another process makes at the same moment: the wallet.json it wrote is kept, if of the same words
+        for theirs, ok in ((json.loads(raw(V090, 'wallet.json')), True), (dict(json.loads(raw(V090, 'wallet.json')), check='0' * 16), False)):
+            r = os.path.join(tmp, 'race')
+            shutil.copytree(V088, r)
+            write(r, 'wallet.json', theirs)
+            try:
+                FileStore(r).migrate(json.loads(raw(V090, 'wallet.json')))
+                assert ok, 'a wallet.json of other words was taken'
+                same(r, V090)
+            except WalletError as e:
+                assert not ok and 'is already there' in str(e), e
+                assert raw(r, 'seed.json') == raw(V088, 'seed.json')
+            shutil.rmtree(r)
+        print('a migration at the same moment as another: ok')
+
+        # what a migration refuses, touching nothing: a seed.json of other words next to wallet.json (an earlier version
+        # put back over a folder migrated already), a wallet.json with no check or a wrong one, a BIP39 passphrase
+        def folder(name, src, change):
+            f = os.path.join(tmp, name)
+            shutil.copytree(src, f)
+            change(f)
+            return f, {n: raw(f, n) for n in files(f)}
+        other = bip39.new_phrase()
+        cases = [
+            (V090, lambda f: write(f, 'seed.json', dict(json.loads(raw(V088, 'seed.json')), phrase=other)), WORDS, 'holds two wallets'),
+            (V090, lambda f: write(f, 'seed.json', dict(json.loads(raw(V088, 'seed.json')), phrase=other)), other, 'not the 12 words'),
+            (V090, lambda f: write(f, 'wallet.json', {k: v for k, v in json.loads(raw(V090, 'wallet.json')).items() if k != 'check'}), WORDS, 'not the 12 words'),
+            (V090, lambda f: write(f, 'wallet.json', dict(json.loads(raw(V090, 'wallet.json')), check=None)), WORDS, 'not the 12 words'),
+            (V088, lambda f: write(f, 'seed.json', dict(json.loads(raw(V088, 'seed.json')), passphrase='x')), WORDS, 'BIP39 passphrase'),
+        ]
+        for k, (src, change, typed, why) in enumerate(cases):
+            f, before = folder(f'refuse{k}', src, change)
+            refused(lambda: Wallet(f, None, typed), why)
+            assert {n: raw(f, n) for n in files(f)} == before, (k, why)
+        print('two wallets in one folder, a broken check, a passphrase: refused, nothing changed: ok')
+
+        # a migration whose wallet.json is there already, of the same words (a crash cut it short): it is kept as it is
+        # and seed.json goes; and one cut before wallet.json is written keeps seed.json
+        f, _ = folder('kept', V090, lambda f: (write(f, 'wallet.json', json.loads(raw(V090, 'wallet.json')), indent=None),
+                                               shutil.copy(os.path.join(V088, 'seed.json'), f)))
+        mine = raw(f, 'wallet.json')
+        Wallet(f, None, WORDS)
+        assert raw(f, 'wallet.json') == mine and not os.path.exists(os.path.join(f, 'seed.json'))
+        f, before = folder('cut', V088, lambda f: None)
+        link = store.os.link
+
+        def broken(*a):
+            raise OSError('cut short')
+        store.os.link = broken
+        try:
+            Wallet(f, None, WORDS)
+            raise AssertionError('not cut short')
+        except OSError:
+            pass
+        finally:
+            store.os.link = link
+        assert {n: raw(f, n) for n in files(f)} == before, files(f)
+        print('a migration with wallet.json there already, and one cut before it: ok')
+
+        # a wallet open here, closed meanwhile by another process that made a new one in the folder: it writes nothing
+        f, _ = folder('stale', V090, lambda f: None)
+        stale = Wallet(f, None, WORDS)
+        FileStore(f).wipe()
+        Wallet.create(f, 'regtest', other, birth=1)
+        before = raw(f, 'state.json')
+        refused(stale.issue, 'another took its place')
+        assert raw(f, 'state.json') == before and Wallet(f, None, other).issued == 0
+        print('a wallet closed and replaced under one open here: ok')
+
         # what Wallet.create writes: the keys of 0.9.0 in their order, and a check of the words, never the words
         n = os.path.join(tmp, 'new')
         Wallet.create(n, 'regtest', WORDS, birth=1765)
         made, ex = json.loads(raw(n, 'wallet.json')), json.loads(raw(V090, 'wallet.json'))
         assert list(made) == list(ex) and made['check'] == ex['check'] and made['birth'] == 1765, (made, ex)
         assert files(n) == ['state.json', 'wallet.json'] and all(b'abandon' not in raw(n, f) for f in files(n))
+        assert all(only_names(raw(n, f).decode()) for f in files(n))
         assert all(b'abandon' not in raw(V090, f) for f in files(V090))
         print('a new wallet keeps a check of its words, not the words: ok')
 
-        # wipe takes every file away, wallet.json last, and leaves the empty folders
+        # wipe takes every file away, state.json last, and leaves the empty folders
         copy.wipe()
         assert os.listdir(copy.path) == ['vaults'] and os.listdir(os.path.join(copy.path, 'vaults')) == []
         print('all passed')

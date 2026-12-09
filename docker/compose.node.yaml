@@ -6,7 +6,7 @@
 # config.toml, PQSBW_CONFIG).
 services:
   signet:
-    image: pqsb-wallet:0.9.0
+    image: pqsb-wallet:0.9.1
     command: ["bitcoind"]
     volumes:
       - signet:/bitcoin

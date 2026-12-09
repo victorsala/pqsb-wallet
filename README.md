@@ -29,7 +29,7 @@ A wallet on signet.
 ## What it does
 
 - **Familiar 12-word backup.** One standard BIP39 phrase deterministically generates thousands of post-quantum vaults through a frozen, test-vectored derivation (`pqsb-wallet/v1`, see [docs/DERIVATION.md](docs/DERIVATION.md)). The derivation is this project's own: other wallets will not find these vaults.
-- **The words stay with you.** They are not stored: you type them to open the wallet, in each browser on its own, and three of them to sign a spend. The page forgets them after 30 minutes unused, on Lock or log out, and when it restarts.
+- **The words stay with you.** They are not stored: you type them to open the wallet, in each browser on its own, and three of them to sign a spend or change the chain server. The page stops using them after 30 minutes unused or 8 hours in all, on Lock or log out, and after five wrong tries of the three words.
 - **Restore from the words, nothing to download.** Balances, history and past spends are rebuilt from the chain, through an Esplora server (by default mempool.space on signet, Blockstream on mainnet) or your own Bitcoin Core node. Your 12 words are all you need.
 - **One spend per vault, enforced.** A PQSB vault can be signed only once: a second signature would reveal more of its secrets. A spend pays your recipients and sends the change to a fresh vault. The wallet records every spend before showing it, and refuses to sign any vault twice.
 - **Verified before broadcast.** Every transaction is checked against PQSB's script model, Bitcoin Core's consensus library and the P2WSH relay rules before the wallet even saves it. Before signing, every chain server it uses must agree that the coin is there, confirmed and unspent.
@@ -163,6 +163,9 @@ The page has no TLS: keep it on localhost or behind a tunnel, never open on a ne
 | `serve` | the web page |
 | `dev fund\|mine\|address` | regtest helpers |
 
+From a script, read the words once without echo and pass them through a pipe, so that they stay out of the shell's
+history: `read -rs W; printf '%s\n' "$W" | python3 -m pqsbw receive; unset W`.
+
 ## The statuses of a vault
 
 | status | meaning |
@@ -184,8 +187,9 @@ In `$PQSBW_DATA/<network>/` (mode 700, every file 600): `wallet.json` (the netwo
 check of the words: a hash, not the words), `state.json` (how many addresses were given) and `vaults/N.json` (the
 signed spend of vault N, written before it is shown). The words themselves are kept nowhere: they are typed to open the
 wallet. A folder of 0.8.9 or before has `seed.json`, the words in clear, instead of `wallet.json`: the first time its
-words are typed right, `wallet.json` takes its place and `seed.json` is erased (the page shows them once more before,
-if you ask). In `$PQSBW_DATA/`
+words are typed right, `wallet.json` takes its place and `seed.json` is erased from the disk (the page shows them once
+more before, if you ask; type them from your paper, which proves it right). A backup or snapshot of the folder made
+before still holds them. In `$PQSBW_DATA/`
 itself, `web-url.txt`: the page's next address with its token (each one works once). With the words alone the coins and the history come back; `vaults/*.json` only
 matters for a spend signed and not yet confirmed. Never put back an old copy of this folder: restore from the words,
 once every spend is confirmed. That is also why closing the wallet waits for them.
@@ -201,6 +205,9 @@ once every spend is confirmed. That is also why closing the wallet waits for the
 - Signing needs every server it asks to answer: with an Esplora source, two at least, unless you mark it as your own
   in Preferences. When one is down, wait, or read the chain from your own node.
 - The derivation is this project's own. Other wallets do not see these vaults.
+- The words stay in the memory of the page's process until it restarts, even after Lock: Python cannot overwrite what
+  it frees. Whoever is root on the server, or can read that process, can find them. Restart the page after using the
+  wallet if that matters to you.
 
 ## Development
 

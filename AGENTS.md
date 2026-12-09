@@ -25,7 +25,7 @@ ticked.
 | `tests/esplora_fake.py` | an Esplora server over the regtest node, so the tests run the wallet against both sources |
 | `pqsbw/web.py` | the page: `Site` (port, hosts, the token's file, the sessions) serves one `App` a network (its wallet and node); `pqsbw/style.css` its only style sheet; `pqsbw/i18n.py` the Catalan of every text, and amounts in sats or BTC |
 | `pqsbw/__main__.py` | the command line (`python3 -m pqsbw --help`) |
-| `tests/` | `test_derive` (derivation and its frozen vectors), `test_format` (the files of a wallet folder, against `tests/wallet_format/<version>`, and the migration of 0.8.8), `test_regtest` (the whole wallet), `test_web` (the page) |
+| `tests/` | `test_derive` (derivation and its frozen vectors), `test_format` (the files of a wallet folder, against `tests/wallet_format/<version>`, and the migration of 0.8.8), `test_regtest` (the whole wallet), `test_web` (the page), `test_cli` (the command line, with the words through a pipe) |
 | `tools/` | `regtest.sh` and `signet.sh`: a node for the wallet, started, stopped and spoken to (`cli`) |
 | `docker/` | the container image and a compose file: a signet node and the wallet |
 
@@ -37,6 +37,7 @@ python3 -m tests.test_derive
 python3 -m tests.test_format       # no node: wallet folders of 0.8.8 and 0.9.0, read, migrated, written back
 python3 -m tests.test_regtest      # 1 to 2 minutes: real spends, solved by PQSB's solver
 python3 -m tests.test_web
+python3 -m tests.test_cli         # the command line, as a script runs it: one real spend
 ```
 
 The tests make new wallets in temporary folders and never touch a wallet in use. Every change of behaviour gets a
@@ -69,9 +70,12 @@ or spends on a chain (a wallet with the same words would have its vaults spent);
   `pqsbw_<port>`) under a name of its own, `pqsbw.localhost`, so that the services opened as 127.0.0.1 or localhost
   do not get it (cookies know no ports: a program on another port under this name would); the Host header
   against the configured hosts, the Origin of every POST, a CSRF field. The 12 words, typed to open a wallet, live only
-  in the `Session` that typed them (`Site.keep`): another browser types them too. They are forgotten after
-  `WORDS_IDLE` unused (`Site._expire`, and `Server.service_actions` when no request comes), on Lock, log out, Close
-  and a restart. A spend is signed only with three of them typed back, as Close asks (`Handler._three`). `Referrer-Policy: same-origin` is needed: with `no-referrer`
+  in the `Session` that typed them (`Site.keep`): another browser types them too. The session drops them after
+  `WORDS_IDLE` unused or `WORDS_MOST` in all (`Site._expire`, and `Server.service_actions` when no request comes), on
+  Lock, log out and Close; Python cannot overwrite what it frees, so they leave the process's memory only when it
+  restarts. A spend is signed, the chain server changed (Preferences) and the wallet closed only with three of them
+  typed back (`Handler._three`, `_three_ok`), at the places the server chose; `MISSES` wrong in a row and the session
+  drops the wallet. `Referrer-Policy: same-origin` is needed: with `no-referrer`
   browsers send `Origin: null` and the forms fail. Everything written into the HTML goes through `e()`. No inline
   `style=` either: the CSP blocks it, so a class in `style.css`.
 - **A GET changes nothing.** It shows; a POST (with its CSRF field) acts. One exception, on purpose: `GET /?t=…`
@@ -108,7 +112,9 @@ or spends on a chain (a wallet with the same words would have its vaults spent);
   vectors is a new scheme, not a fix. It does not use BIP32, so other wallets do not see these vaults.
 - **The words are on no disk.** `wallet.json` holds a check of them (`wallet.words_check`), so that other words are
   refused; without them a `Wallet` reads its files and refuses whatever needs a vault. A folder of 0.8.9 or before is
-  migrated the first time its words are typed right (`FileStore.migrate`: `wallet.json`, then `seed.json` erased).
+  migrated the first time its words are typed right (`FileStore.migrate`: `wallet.json`, then `seed.json` erased),
+  never when the `seed.json` holds other words than those of a `wallet.json` next to it. What writes to the folder
+  (`scan`, `issue`, `spend`) checks first that it still holds the wallet of those words (`Wallet._same_wallet`).
 - **One coin per vault.** A vault paid twice shows "Paid twice" and this version does not spend it.
 - **A fee of at least 1 sat/vB**, even where Bitcoin Core would relay less: a vault cannot be signed again with a
   higher fee.

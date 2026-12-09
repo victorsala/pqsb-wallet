@@ -30,7 +30,7 @@ Una cartera a signet.
 
 - **La còpia de sempre: 12 paraules.** Una frase BIP39 estàndard genera, de manera determinista, milers de vaults postquàntics amb una derivació congelada i amb vectors de prova (`pqsb-wallet/v1`, vegeu
   [docs/DERIVATION.md](docs/DERIVATION.md)). La derivació és pròpia d'aquest projecte: altres carteres no trobaran aquests vaults.
-- **Les paraules es queden amb tu.** No es guarden: les escrius per obrir la cartera, a cada navegador pel seu compte, i tres d'elles per signar una despesa. La pàgina les oblida després de 30 minuts sense fer-la servir, quan la bloqueges o tanques la sessió, i quan es reinicia.
+- **Les paraules es queden amb tu.** No es guarden: les escrius per obrir la cartera, a cada navegador pel seu compte, i tres d'elles per signar una despesa o canviar el servidor de la cadena. La pàgina les deixa de fer servir després de 30 minuts sense fer-la servir o de 8 hores en total, quan la bloqueges o tanques la sessió, i després de cinc errors seguits de les tres paraules.
 - **Es restaura amb les paraules, sense descarregar res.** Els saldos, l'historial i les despeses es reconstrueixen de la cadena, a través d'un servidor Esplora (per defecte, mempool.space a signet i Blockstream a mainnet) o del teu node Bitcoin Core. Amb les 12 paraules n'hi ha prou.
 - **Una despesa per vault, sense excepcions.** Un vault PQSB només es pot signar un cop: una segona signatura en revelaria més secrets. Una despesa paga els destinataris i envia el canvi a un vault nou. La cartera desa cada despesa abans de mostrar-la, i no signa mai un vault dos cops.
 - **Comprovada abans d'emetre-la.** Cada transacció passa pel model de l'script de PQSB, per la biblioteca de consens de Bitcoin Core i per les regles de retransmissió de P2WSH abans que la cartera la desi. Abans de signar, tots els servidors de la cadena que fa servir han d'estar d'acord que la moneda hi és, confirmada i sense gastar.
@@ -148,11 +148,18 @@ A `$PQSBW_DATA/<xarxa>/` (carpeta 700, fitxers 600): `wallet.json` (la xarxa, el
 comprovació de les paraules: un hash, no les paraules), `state.json` (quantes adreces s'han donat) i `vaults/N.json` (la
 despesa signada del vault N, desada abans de mostrar-la). Les paraules no es guarden enlloc: s'escriuen per obrir la
 cartera. Una carpeta de la 0.8.9 o d'abans té `seed.json`, les paraules en clar, en lloc de `wallet.json`: el primer
-cop que s'hi escriuen bé les paraules, `wallet.json` ocupa el seu lloc i `seed.json` s'esborra (abans, si ho demanes, la
-pàgina te les ensenya un cop més). A `$PQSBW_DATA/`
+cop que s'hi escriuen bé les paraules, `wallet.json` ocupa el seu lloc i `seed.json` s'esborra del disc (abans, si ho
+demanes, la pàgina te les ensenya un cop més; escriu-les des del paper, i així comproves que és bo). Una còpia de
+seguretat o una instantània de la carpeta d'abans les conserva. A `$PQSBW_DATA/`
 mateix, `web-url.txt`: la propera adreça de la pàgina amb el token (cadascuna serveix un sol cop). Amb les paraules soles tornen els diners i l'historial; `vaults/*.json` només
 importa per a una despesa signada i encara no confirmada. No hi tornis mai una còpia vella d'aquesta carpeta: restaura
 des de les paraules, quan totes les despeses estiguin confirmades. Per això tancar la cartera les espera.
+
+Les paraules es queden a la memòria del procés de la pàgina fins que es reinicia, també després de bloquejar-la: Python
+no pot sobreescriure el que allibera. Qui sigui root al servidor, o pugui llegir aquest procés, les pot trobar.
+Reinicia la pàgina després de fer servir la cartera si això t'importa. Des d'un script, llegeix-les un cop sense eco i
+passa-les per una canonada, perquè no quedin a l'historial de la shell:
+`read -rs W; printf '%s\n' "$W" | python3 -m pqsbw receive; unset W`.
 
 ## Desenvolupament
 

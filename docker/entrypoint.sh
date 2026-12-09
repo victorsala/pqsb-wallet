@@ -45,7 +45,7 @@ test)
     unset PQSBW_NETWORK PQSBW_NETWORKS PQSBW_RPC PQSBW_COOKIE PQSBW_RPC_USER PQSBW_RPC_PASSWORD PQSBW_PORT PQSBW_HOSTS
     export REGTEST_DIR=/tmp/regtest PQSBW_DATA=/tmp/pqsbw
     /app/tools/regtest.sh start
-    for t in test_derive test_format test_regtest test_web; do
+    for t in test_derive test_format test_regtest test_web test_cli; do
         echo "== $t"
         python3 -m "tests.$t"
     done

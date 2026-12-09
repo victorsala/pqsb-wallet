@@ -3,7 +3,8 @@ earlier version (tests/wallet_format/<version>) is read, and written back the sa
 
 Files, in the folder (700), every one written 600:
     wallet.json      the network, the first block to read, and a check of the 12 words (a hash, not the words)
-    seed.json        up to 0.8.9 only: the 12 words, in clear. Erased once they are typed right (pqsbw/wallet.py)
+    seed.json        up to 0.8.9 only: the 12 words, in clear. Erased once they are typed right (pqsbw/wallet.py),
+                     from this disk: a backup of the folder still holds them
     state.json       how many addresses have been handed out ('issued'); nothing secret
     state.lock       held while state.json changes
     vaults/<i>.json  the spend of vault i, written before it is shown: a vault is signed once, ever
@@ -26,7 +27,7 @@ WALLET, SEED, STATE = 'wallet.json', 'seed.json', 'state.json'
 
 def write_private(path, text, new=False):
     """Write a file only its owner can read, all at once: a crash leaves the old file or the new one, never half.
-    new: only if there is none (os.link fails when another writer got there first)."""
+    new: only if there is none, else WalletError, even when another process wrote it a moment ago (os.link fails)."""
     if new and os.path.lexists(path):
         raise WalletError(f'{path} is already there')
     fd, tmp = tempfile.mkstemp(prefix='.pqsbw-', dir=os.path.dirname(path))
@@ -36,7 +37,10 @@ def write_private(path, text, new=False):
             f.flush()
             os.fsync(f.fileno())
         if new:
-            os.link(tmp, path)                  # fails if another writer got there first
+            try:
+                os.link(tmp, path)              # fails if another writer got there first
+            except FileExistsError:
+                raise WalletError(f'{path} is already there') from None
         else:
             os.replace(tmp, path)
     finally:
@@ -109,10 +113,14 @@ class FileStore:
         write_private(self._p(STATE), json.dumps(state) + '\n')
 
     def migrate(self, public):
-        """From 0.8.9 or before: wallet.json in the place of seed.json, which is then erased (the words leave the disk).
-        A crash between the two leaves both, and the next opening erases seed.json."""
-        if not os.path.lexists(self._p(WALLET)):
+        """From 0.8.9 or before: wallet.json in the place of seed.json, which is then erased (the words leave this
+        disk). A crash between the two leaves both, and the next opening erases seed.json. A wallet.json there already
+        (that crash, or another process migrating at the same moment) is kept, if it is of these words."""
+        try:
             write_private(self._p(WALLET), json.dumps(public, indent=1) + '\n', new=True)
+        except WalletError:
+            if (self.public() or {}).get('check') != public['check']:
+                raise
         with contextlib.suppress(FileNotFoundError):
             os.unlink(self._p(SEED))
         fsync_dir(self.path)
@@ -154,7 +162,8 @@ class FileStore:
 
     def add_record(self, i, rec):
         """Write the spend of vault i, once: WalletError if there is one already, even one another process wrote a
-        moment ago. A vault is signed once, ever: its record is on the disk before anyone sees the spend."""
+        moment ago (write_private). A vault is signed once, ever: its record is on the disk before anyone sees the
+        spend."""
         write_private(self._record_path(i), json.dumps(rec, indent=1) + '\n', new=True)
 
     def update_record(self, i, rec):
@@ -192,12 +201,14 @@ class FileStore:
 
     # ------------------------------------------------------------ the end
     def wipe(self):
-        """Every file of the wallet, wallet.json last: a crash before leaves a wallet that opens."""
+        """Every file of the wallet: the spends, then wallet.json, then state.json. A crash before wallet.json goes
+        leaves a wallet that opens with its words, and whose state (Wallet.forget marks it) adopts the chain's spends
+        again; one after leaves a state.json alone, which no wallet reads and the next one writes over."""
         vaults = self._p('vaults')
         for name in os.listdir(vaults):
             if name.endswith(('.json', '.lock')):
                 os.unlink(os.path.join(vaults, name))
-        for name in (STATE, 'state.lock', SEED, WALLET):
+        for name in ('state.lock', SEED, WALLET, STATE):
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(self._p(name))
         fsync_dir(self.path)

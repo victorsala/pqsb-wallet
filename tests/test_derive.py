@@ -26,6 +26,12 @@ except ValueError:
     check('a wrong checksum is refused', True)
 p = bip39.new_phrase()
 check('a new phrase passes its own check', bip39.check(p) == p)
+try:                                        # by its place: the word itself is mostly one of yours, mistyped
+    bip39.check(' '.join(p.split()[:2] + ['qwerty'] + p.split()[3:]))
+    check('a word not in the list is refused by its place, not repeated', False)
+except ValueError as e:
+    check('a word not in the list is refused by its place, not repeated',
+          str(e) == 'word 3 is not in the BIP39 list' and 'qwerty' not in str(e))
 
 seed = bip39.seed(zeros)
 t = time.time()

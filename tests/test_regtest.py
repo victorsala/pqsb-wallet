@@ -253,6 +253,9 @@ def main():
         refused(lambda: w.plan(5, [(to, 1000)]), 'holds nothing')
         refused(lambda: w.plan(0, [(to, 1000), (a1, 2000)]), 'address 2 is your vault 1, which was used already')
         assert w.plan(0, [(w.address(7), 1000)])['payments'][0]['amount'] == 1000     # one never used: fine
+        with w.store.vault_lock(0):             # another signing of vault 0, in another process: this one waits for none
+            refused(lambda: w.spend(0, [(to, 1000)], fee_rate=2, high_fee_ok=True), 'busy')
+        assert w.record(0) is None
         print('refusals before signing: ok')
 
         # fees: a high one is signed only with a yes to it, and a spend only as its plan was checked; change that could
@@ -464,7 +467,7 @@ def main():
         unlink = os.unlink
 
         def cut(path, *a, **k):
-            if str(path).endswith('state.json'):
+            if str(path).endswith('wallet.json'):   # the spends erased, wallet.json and state.json not yet
                 raise OSError('cut short')
             return unlink(path, *a, **k)
         os.unlink = cut
@@ -481,6 +484,7 @@ def main():
         assert wd.record(0)['txid'] == rd['txid'] and wd.record(0)['recovered_by'] == 'import', wd.record(0)
         wd.forget()
         assert sorted(os.listdir(os.path.join(tmp, 'd'))) == ['vaults'] and not os.listdir(os.path.join(tmp, 'd', 'vaults'))
+        assert not wd.opened and not wd.check_words({0: words(os.path.join(tmp, 'd')).split()[0]})    # nor in the object
         print('closing waits for confirmations, and a close cut short adopts again: ok')
 
         # new addresses stop at GAP - 1 unpaid in a row, so a restore from the words finds every payment; the first

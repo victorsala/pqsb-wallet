@@ -1,5 +1,29 @@
 # Changes
 
+## 0.9.1
+
+- Changing where a wallet reads the chain (Preferences) takes the browser that has the wallet open, and three of its
+  words, as signing does: a server marked as your own is believed alone. With no wallet, as before.
+- Three words typed wrong five times in a row (to sign, to close, to change the chain server): the browser drops the
+  wallet and asks for the 12 again. A wallet open in a browser is dropped 8 hours after its words were typed, used or
+  not; a new wallet's words not written down in 30 minutes go too.
+- The words are said to be dropped, not forgotten: Python cannot overwrite what it frees, so they stay in the memory
+  of the page's process until it restarts. The README says so, and says that `seed.json` goes from the disk, not from
+  a backup made before.
+- A folder with both `wallet.json` and a `seed.json` of other words (an earlier version put back over a folder
+  migrated already) is refused, and nothing is erased. Two processes migrating, or writing the same spend record, at
+  the same moment: the one that loses gets the usual error, and the disk keeps the first.
+- A wallet open in one process, closed and replaced by another meanwhile, writes nothing to the new one.
+- A word not in the BIP39 list is named by its place (word 5), not repeated.
+- Closing a wallet cut short now always leaves a wallet that adopts its spends from the chain again (`state.json` is
+  erased last). A wallet with a BIP39 passphrase (only the Python API of 0.8.9 or before made one) says how to get
+  its money out.
+- `tests/test_cli.py`: the command line, the words through a pipe, a spend, its hex and its sending. More tests for
+  the form token and the origin, the three words (their places, per browser, the count), the words per browser of a
+  new wallet, a wallet dropped from memory, the order of a migration, a record written at the same moment by another,
+  and the vault lock while signing. A check that a wallet's files hold none of the words no longer fails now and then
+  (names like `network` hold BIP39 words).
+
 ## 0.9.0
 
 - The 12 words are no longer kept on the disk. `wallet.json` takes the place of `seed.json`: the network, the first
