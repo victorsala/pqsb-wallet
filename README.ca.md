@@ -10,6 +10,10 @@ Com que fa servir SegWit PQSB (`p2wsh-tags`, nivell 80), les seves despeses cabe
 
 > **Experimental i sense auditar. Posa-hi només el que et puguis permetre perdre.** Ningú no ha revisat aquest codi, ni el disseny i el codi de PQSB en què es basa, i les 12 paraules es guarden en clar a la màquina on corre. Mainnet hi és perquè puguis provar-la amb bitcoin de veritat (només quantitats petites). Prova-la abans a signet, on les monedes són gratis.
 
+![La pàgina d'inici, Rebre i l'historial d'una cartera de demostració a regtest](docs/img/screens-ca.png)
+
+*Una cartera de demostració a regtest: la pàgina d'inici, Rebre i l'historial.*
+
 ## Què fa
 
 - **La còpia de sempre: 12 paraules.** Una frase BIP39 estàndard genera, de manera determinista, milers de vaults postquàntics amb una derivació congelada i amb vectors de prova (`pqsb-wallet/v1`, vegeu

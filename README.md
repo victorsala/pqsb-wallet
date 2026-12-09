@@ -10,6 +10,10 @@ Because it uses SegWit PQSB (`p2wsh-tags`, level 80), its spends fit the standar
 
 > **Experimental & not audited. Put in only what you can afford to lose.** Nobody has reviewed this code—nor the PQSB design and implementation it builds on—and the 12 words are stored in cleartext on the machine running it. Mainnet is enabled so you can test with real bitcoin (small amounts only). Try it on signet first, where coins are free.
 
+![The home, receive and history pages of a demo wallet on regtest](docs/img/screens-en.png)
+
+*A demo wallet on regtest: the home page, Receive and the history.*
+
 ## What it does
 
 - **Familiar 12-word backup.** One standard BIP39 phrase deterministically generates thousands of post-quantum vaults through a frozen, test-vectored derivation (`pqsb-wallet/v1`, see [docs/DERIVATION.md](docs/DERIVATION.md)). The derivation is this project's own: other wallets will not find these vaults.
