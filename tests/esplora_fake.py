@@ -100,9 +100,23 @@ class FakeEsplora:
         """(the mempool's, the chain's newest first) transactions that pay addr or spend from it."""
         spk = self.node.call('validateaddress', addr)['scriptPubKey']
 
+        def spends(i):
+            """The script an input spends. Bitcoin Core writes it (prevout) for a block's transactions, not for the
+            mempool's: there it is the output still unspent in the chain, or one of a parent in the mempool."""
+            if 'prevout' in i:
+                return i['prevout'].get('scriptPubKey', {}).get('hex')
+            if 'txid' not in i:
+                return None
+            out = self.node.call('gettxout', i['txid'], i['vout'], False)
+            if out:
+                return out['scriptPubKey']['hex']
+            try:
+                return self.node.call('getrawtransaction', i['txid'], 1)['vout'][i['vout']]['scriptPubKey']['hex']
+            except ChainError:
+                return None
+
         def touches(tx):
-            return (any(o['scriptPubKey']['hex'] == spk for o in tx['vout']) or
-                    any(i.get('prevout', {}).get('scriptPubKey', {}).get('hex') == spk for i in tx['vin']))
+            return any(o['scriptPubKey']['hex'] == spk for o in tx['vout']) or any(spends(i) == spk for i in tx['vin'])
         with self.lock:
             found = self.node.call('scanblocks', 'start', [f'raw({spk})'], 0)
         chain = []

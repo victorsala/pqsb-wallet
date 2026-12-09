@@ -5,11 +5,14 @@ A server on a free port and a temporary folder each run; the live wallets are no
 import fcntl
 import html
 import http.client
+import io
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import urllib.parse
@@ -147,7 +150,7 @@ def main():
         # Receive only shows: with no free address it offers to give one, and hands out nothing by itself (a browser
         # that loads links ahead must not use up addresses)
         body = c.get('/receive')[2]
-        assert 'Ask for a new one' in body and 'action="/receive/new"' in body and app.w.issued == 0, body
+        assert 'No address given yet. Ask for one.' in body and 'action="/receive/new"' in body and app.w.issued == 0, body
         assert c.headers['Cross-Origin-Opener-Policy'] == 'same-origin' == c.headers['Cross-Origin-Resource-Policy']
         try:                                    # the page listens on this machine only, unless told on purpose
             web.serve([], 0, os.path.join(tmp, 'url.txt'), listen='0.0.0.0')
@@ -155,6 +158,28 @@ def main():
             assert 'PQSBW_ALLOW_REMOTE' in str(x), x
         else:
             raise AssertionError('listening on 0.0.0.0 was not refused')
+        try:                                    # IPv4 only: an IPv6 address says so, not a crash
+            web.serve([], 0, os.path.join(tmp, 'url.txt'), listen='::1')
+        except SystemExit as x:
+            assert 'IPv4 only' in str(x), x
+        else:
+            raise AssertionError('listening on ::1 was taken')
+        # a connection that stays silent is closed after Handler.timeout, and a form that never arrives whole too; neither
+        # leaves a traceback in the log
+        assert 0 < web.Handler.timeout <= 120
+        was, web.Handler.timeout = web.Handler.timeout, 1
+        err, sys.stderr = sys.stderr, io.StringIO()
+        try:
+            for head in ('', f'POST /rescan HTTP/1.1\r\nHost: {c.host}\r\nCookie: {site.cookie()}={c.sid}\r\n'
+                             f'Content-Length: 10\r\n\r\n'):
+                s = socket.create_connection(('127.0.0.1', site.port), timeout=10)
+                s.sendall(head.encode())
+                assert s.recv(100) == b'', 'a silent connection was answered, or stayed open'
+                s.close()
+            log = sys.stderr.getvalue()
+        finally:
+            sys.stderr, web.Handler.timeout = err, was
+        assert 'Traceback' not in log, log
         k = http.client.HTTPConnection('127.0.0.1', site.port, timeout=10)    # a length that is no length: refused
         k.putrequest('POST', '/rescan', skip_host=True)
         for name, value in (('Host', c.host), ('Cookie', f'{site.cookie()}={c.sid}'),
@@ -163,7 +188,7 @@ def main():
         k.endheaders()
         assert k.getresponse().status == 400
         k.close()
-        print('receive only shows, two more headers, no listening on the network, no negative length: ok')
+        print('receive only shows, two more headers, no listening on the network, silent connections closed, no negative length: ok')
 
         # some coins, and a spend signed but not sent: the wallet cannot be taken off
         a0 = app.w.address(0)
@@ -331,14 +356,30 @@ def main():
         app.w.last = None
         assert 'Spend sent: it is in the mempool now.' in c.get(f'/vault/{j}?done=broadcast')[2]
         form = review(k2)
-        app.w.broadcast = lambda i: (_ for _ in ()).throw(web.ChainError('sendrawtransaction: no peers'))
+
+        class Down:                             # a chain source that does not answer at all
+            def __getattr__(self, name):
+                def fail(*a, **k):
+                    raise web.ChainError("cannot read the node's cookie: is the node running?")
+                return fail
+        up = app.w.node
+
+        def unsendable(i):                      # sending fails because the chain source went down
+            app.w.node = Down()
+            raise web.ChainError('sendrawtransaction: no peers')
+        app.w.broadcast = unsendable
         try:
             code, _, body = c.post(f'/send/{k2}/sign', dict(form, then='send'))
         finally:
             del app.w.broadcast
+            app.w.node = up
         assert code == 200 and 'could not be sent: sendrawtransaction: no peers' in body and 'action="/vault/' in body, body
+        assert 'The chain could not be read now' in body and app.w.record(k2)['hex'] in body, body
         assert app.w.record(k2) and not app.w.record(k2)['broadcast'] and 'style=' not in body
         app.w.last = None
+        body = c.get(f'/vault/{k2}?done=unsent')[2]       # with the chain back: the movements, and no note with no reason
+        assert 'could not be sent' not in body and 'The chain could not be read' not in body, body
+        assert 'Send it now (regtest)' in body and 'Movements' in body, body
         print('sign and send: ok')
 
         # a stop of the page removes the solver's job files, which hold a vault's secrets
@@ -407,6 +448,11 @@ def main():
             assert c.post('/preferences/chain', {'chain': 'esplora', 'esplora': fake.url, 'esplora_mine': 'yes'})[0] == 303
             assert json.load(open(os.path.join(d, 'config.json')))['esplora_mine'] is True and app.node.mine
             assert 'Marked as your own server' in c.get('/preferences')[2]
+            seen = 'a link to mempool.space tells mempool.space which transaction you look at'
+            app.network = 'signet'          # a source of one's own sees nothing: History says what a link tells
+            assert seen in c.get('/history')[2]
+            app.network = 'regtest'         # regtest: no links, no note
+            assert seen not in c.get('/history')[2]
             assert app.scan(force=True)['total'] == before and 'Confirmed balance' in c.get('/')[2]
             code, where, _ = c.post('/preferences/chain', {'chain': 'default'})
             assert (code, where) == (303, '/preferences?done=chain') and app.node is node
@@ -463,6 +509,13 @@ def main():
         code, _, body = c.post('/receive/new', {})
         assert code == 200 and 'There is no new address yet: the last 19 given' in body, body
         assert 'action="/receive/new"' not in body and m.w.issued == GAP - 1 and m.w.address(0) in body, m.w.issued
+        m.w._reserved = lambda: set(range(m.w.issued))       # and none of them free: kept for spends not sent
+        try:
+            code, _, body = c.post('/receive/new', {})
+        finally:
+            del m.w._reserved
+        assert code == 200 and 'the empty ones are kept for spends signed and not sent' in body, body
+        assert 'action="/receive/new"' not in body and 'Every address given' not in body, body
         c.extra = '; pqsbw_net=signet'
         assert 'class="real"' not in c.get('/')[2]
         c.extra = ''
@@ -492,7 +545,22 @@ def main():
         # a session unused for SESSION_IDLE ends
         site.sessions[other.sid] -= web.SESSION_IDLE + 1
         assert other.get('/')[0] == 403 and other.sid not in site.sessions
-        print('the address works once, a name of its own, sessions that end: ok')
+        # entering again from a browser with a session ends that one: nobody else has its id
+        before = c.sid
+        code, where, _ = c.go('GET', f'/?t={web.read_url(site.url_file)[1]}')
+        got = [x for x in c.set if x.startswith(f'{site.cookie()}=')]
+        assert (code, where) == (303, '/') and len(got) == 1 and before not in site.sessions, (code, where, c.set)
+        c.sid = got[0].split(';')[0].split('=', 1)[1]
+        assert c.sid in site.sessions and c.get('/')[0] == 200
+        # a new token at every start of the page: the one before opens nothing, and the running page is not touched
+        uf, sd = os.path.join(tmp, 'start-url.txt'), os.path.join(tmp, 'start')
+        s1, h1 = web.start([('regtest', sd, node, None)], 0, uf)
+        h1.server_close()
+        first = web.read_url(uf)[1]
+        s2, h2 = web.start([('regtest', sd, node, None)], 0, uf)
+        h2.server_close()
+        assert web.read_url(uf)[1] != first and s2.enter(first) is None and web.Handler.site is site
+        print('the address works once, a name of its own, sessions that end, a new token at every start: ok')
 
         # logging out: the session ends on the server too, so the old cookie opens nothing; other sessions stay
         third = Client(site)
@@ -504,7 +572,13 @@ def main():
         assert code == 403 and 'You logged out' in body and 'web-url.txt' in body and 'Confirmed balance' not in body, body
         assert c.go('GET', '/history', token=False)[0] == 403 and c.go('POST', '/rescan', {}, token=False)[0] == 403
         assert c.go('GET', '/style.css', token=False)[0] == 200
-        print('logout: ok')
+        body = third.get('/preferences')[2]
+        assert f'this one included: {len(site.sessions)}.' in body and 'name="all" value="1"' in body, body
+        fourth = Client(site)
+        code, where, _ = third.post('/logout', {'all': '1'})
+        assert (code, where) == (303, '/?out=1') and not site.sessions, (code, where, site.sessions)
+        assert third.get('/')[0] == 403 and fourth.get('/')[0] == 403
+        print('logout, of this browser or of every session: ok')
 
         # a folder with the spends of another wallet takes no new words
         os.makedirs(os.path.join(tmp, 'x', 'vaults'))

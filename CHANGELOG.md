@@ -1,5 +1,22 @@
 # Changes
 
+## 0.8.8
+
+- "Sign and send": when sending fails because the chain source does not answer, the page still says the spend is
+  signed and saved, with its hex and the button to send it (it showed only an error).
+- A vault of the wallet that a spend signed here pays, even one not sent yet, is not taken as the address of a second
+  spend: both would land on it, and a vault paid twice cannot be spent.
+- Sessions: opening the address again from a browser ends the session it had; Preferences says how many sessions
+  are open and can log them all out. The 12 hours unused count the time the machine sleeps.
+- Receive says so when no address was given yet, and when there is no new one and the empty ones are kept for spends
+  not sent.
+- A connection that stays silent, or a browser that goes away, leaves no traceback in the log. `listen` takes IPv4
+  only, and says so for an IPv6 address.
+- Tests for Close asking the default servers too and counting the confirmations, for the coin being the only one and
+  unspent before signing, for the high-fee boxes looking at the rate paid, for the timeout of a connection, the note
+  on mempool.space links and a new token at every start. The fake Esplora server shows a spend in the mempool when
+  asked for that address alone.
+
 ## 0.8.7
 
 - `tools/regtest.sh` and `tools/signet.sh` take `REGTEST_COOKIE` and `SIGNET_COOKIE`: the node's cookie where its
@@ -11,7 +28,7 @@ Opening the page:
 
 - The page has a name of its own, `http://pqsbw.localhost:8771`, and by default it refuses any other. A browser sends
   the cookies of 127.0.0.1 or localhost to every port, so to any other local service; those of `pqsbw.localhost`
-  only to the page. Firefox and Chrome know the name; Safari only from macOS 26 (else a line in `/etc/hosts`).
+  not to the services opened as 127.0.0.1 or localhost. Firefox and Chrome know the name; Safari only from macOS 26 (else a line in `/etc/hosts`).
 - The token of the address works once. It opens a session, kept in memory, that ends after 12 hours unused, on
   logging out (on the server too, not only in the browser) or when the page restarts. `web-url.txt` then holds the
   next address, and `pqsbw url` makes a new one (the one before stops working).
@@ -22,7 +39,7 @@ The page:
 
 - "Sign and send" is the main button of a spend: it signs the summary shown and sends it at once. "Only sign" keeps
   it, to send later or from your own node. If sending fails, the spend is saved and the page says why.
-- The page refuses to listen anywhere but on this machine (`listen` other than 127.0.0.1) unless
+- The page refuses to listen anywhere but on this machine (`listen` other than 127.0.0.1 or localhost) unless
   `PQSBW_ALLOW_REMOTE=1` says so on purpose: it is plain HTTP, and its cookie shows the words. The Docker image sets
   it, as its compose file publishes the port on 127.0.0.1 only.
 - Receive only shows: with no free address it offers "New address", and hands out none by itself.

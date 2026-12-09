@@ -55,7 +55,8 @@ L'última ordre escriu l'adreça de la pàgina, `http://pqsbw.localhost:8771/?t=
 ordinador. El seu token serveix un sol cop: obre una sessió en aquell navegador, i després el fitxer té una adreça
 nova, així que torna a fer l'ordre per a un altre navegador o després de tancar la sessió. Una sessió s'acaba després
 de 12 hores sense fer-la servir, en tancar-la o quan la pàgina es reinicia. La pàgina només escolta a
-`127.0.0.1:8771`, amb un nom propi perquè la seva galeta no vagi a cap altre servei de l'ordinador. Firefox i Chrome
+`127.0.0.1:8771`, amb un nom propi perquè la seva galeta no vagi als altres serveis que obres com a 127.0.0.1 o
+localhost. Firefox i Chrome
 coneixen `pqsbw.localhost`; Safari només des de macOS 26 (en un macOS més antic, afegeix la línia
 `127.0.0.1 pqsbw.localhost` a `/etc/hosts`). Per veure-la en català,
 posa `PQSBW_LANG: ca` a `docker/compose.yaml`, o tria «Català» a Preferències, a dalt de la pàgina.

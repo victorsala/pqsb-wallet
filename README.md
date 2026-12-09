@@ -52,8 +52,8 @@ docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint url
 The last command prints the page's address, `http://pqsbw.localhost:8771/?t=…`: open it in a browser on the same
 machine. Its token works once: it opens a session in that browser, and the file then holds a new address, so run the
 command again for another browser or after logging out. A session ends after 12 hours unused, on logging out, or when
-the page restarts. The page listens on `127.0.0.1:8771` only, under a name of its own so that its cookie goes to no
-other service of this machine. Firefox and Chrome know `pqsbw.localhost`; Safari only from macOS 26 (on an older
+the page restarts. The page listens on `127.0.0.1:8771` only, under a name of its own so that its cookie does not go to
+the other services you open as 127.0.0.1 or localhost. Firefox and Chrome know `pqsbw.localhost`; Safari only from macOS 26 (on an older
 macOS, add the line `127.0.0.1 pqsbw.localhost` to `/etc/hosts`).
 
 It reads the chain from mempool.space's Esplora server, so it works at once, with nothing to download (see [Where it
@@ -192,8 +192,8 @@ once every spend is confirmed. That is also why closing the wallet waits for the
 - A fee of at least 1 sat/vB: a vault cannot be signed again with a higher fee.
 - No new address while the last 19 given are unpaid: a wallet restored from its words looks 20 vaults past the last
   one used (100 at its first read, and on Vaults with "Look 100 vaults further").
-- Signing needs every server it asks to answer: with an Esplora source, two at least. When one is down, wait, or
-  read the chain from your own node.
+- Signing needs every server it asks to answer: with an Esplora source, two at least, unless you mark it as your own
+  in Preferences. When one is down, wait, or read the chain from your own node.
 - The derivation is this project's own. Other wallets do not see these vaults.
 
 ## Development

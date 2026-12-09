@@ -1,7 +1,7 @@
 """The wallet's web page: python3 -m pqsbw serve. It listens where pqsbw/config.py says (127.0.0.1 by default).
 
-The address of the page (http://pqsbw.localhost:PORT, a name of its own, so its cookie goes to no other local service)
-carries a token, written to web-url.txt (600) in the data folder. It works once: it opens a session, kept in memory,
+The address of the page (http://pqsbw.localhost:PORT, a name of its own, so that its cookie does not go to the services
+opened as 127.0.0.1 or localhost) carries a token, written to web-url.txt (600) in the data folder. It works once: it opens a session, kept in memory,
 that ends after SESSION_IDLE unused, on logging out or when the page restarts; the file then holds the next token. A
 Host the config does not list is refused. No JavaScript: the Content-Security-Policy allows none. The lock secrets are never on a
 page. The 12 words are on one only when a new wallet is made, and when the one taking it off this machine asks to see
@@ -26,6 +26,7 @@ import os
 import re
 import secrets
 import signal
+import sys
 import threading
 import time
 import traceback
@@ -197,6 +198,11 @@ class App:
 
 
 SESSION_IDLE = 12 * 3600                # seconds a session lasts unused
+
+
+def _clock():
+    """Seconds that count the time the machine sleeps too (a laptop's 12 hours unused are 12 hours)."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, 'CLOCK_BOOTTIME') else time.monotonic()
 KEY_URL = re.compile(r'http://([^/\s]+)/\?t=([A-Za-z0-9_-]{24,})')
 
 
@@ -228,14 +234,15 @@ class Site:
         self.lang = lang if lang in LANGS else 'en'
         self.url_file = url_file
         self.csrf = secrets.token_hex(32)           # the form token, for this run of the page
-        self.sessions = {}                          # session id: when it was last used (time.monotonic)
+        self.sessions = {}                          # session id: when it was last used (_clock)
         self._door = threading.Lock()
 
     @property
     def hosts(self):
         """The host:port a browser may write; by default only pqsbw.localhost and the page's port. Browsers send
         the cookies of 127.0.0.1 or localhost to every port of it, so to any other local service; those of
-        pqsbw.localhost only here."""
+        pqsbw.localhost not to the services opened as 127.0.0.1 or localhost (cookies know no ports: one that listens on
+        another port under this name gets them too)."""
         return self._hosts or [f'pqsbw.localhost:{self.port}']
 
     def cookie(self):
@@ -254,16 +261,20 @@ class Site:
                 return None
             self.new_url()
             sid = secrets.token_urlsafe(32)
-            self.sessions[sid] = time.monotonic()
+            self.sessions[sid] = _clock()
             return sid
+
+    def _expire(self):
+        now = _clock()
+        for s, last in list(self.sessions.items()):
+            if now - last > SESSION_IDLE:
+                del self.sessions[s]
+        return now
 
     def session(self, sid):
         """Whether sid is a session still open; using it keeps it open SESSION_IDLE more."""
-        now = time.monotonic()
         with self._door:
-            for s, last in list(self.sessions.items()):
-                if now - last > SESSION_IDLE:
-                    del self.sessions[s]
+            now = self._expire()
             for s in self.sessions:
                 if same(s, sid):
                     self.sessions[s] = now
@@ -274,6 +285,15 @@ class Site:
         with self._door:
             for s in [s for s in self.sessions if same(s, sid)]:
                 del self.sessions[s]
+
+    def leave_all(self):
+        with self._door:
+            self.sessions.clear()
+
+    def open_sessions(self):
+        with self._door:
+            self._expire()
+            return len(self.sessions)
 
 
 def same(a, b):
@@ -386,8 +406,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, CSS, 'text/css; charset=utf-8')
         self._pick()
         if 't' in q:                        # the address with the token: a session, and the token is spent
+            old = self._sid()
             sid = self.site.enter(q['t'])
             if sid:
+                if old:                     # the session this browser had ends: nobody else has its id
+                    self.site.leave(old)
                 return self._redirect('/', [('Set-Cookie', f'{self.site.cookie()}={sid}; HttpOnly; SameSite=Strict; Path=/')])
             if not self._authed():
                 return self.page_locked('used')
@@ -432,6 +455,8 @@ class Handler(BaseHTTPRequestHandler):
             self._chain_error(x)
         except (WalletError, ValueError) as x:
             self._error(str(x))
+        except (TimeoutError, ConnectionError):        # the browser went silent or away: no one to answer
+            self.close_connection = True
         except Exception:
             traceback.print_exc()
             self._error(t('internal error: see the service log'), 500)
@@ -456,8 +481,11 @@ class Handler(BaseHTTPRequestHandler):
                                      'page again.', was=was, now=self.app.network))
             if p == ['preferences']:
                 return self.post_prefs(f)
-            if p == ['logout']:
-                self.site.leave(self._sid())
+            if p == ['logout']:                 # this browser's session, or with all=1 every one
+                if f.get('all') == '1':
+                    self.site.leave_all()
+                else:
+                    self.site.leave(self._sid())
                 return self._redirect('/?out=1', [('Set-Cookie', f'{self.site.cookie()}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')])
             if not self.app.lock.acquire(timeout=1):
                 return self._error(t('the wallet is busy (signing?): try again in a while'))
@@ -516,6 +544,8 @@ class Handler(BaseHTTPRequestHandler):
             self._chain_error(x)
         except (WalletError, ValueError) as x:
             self._error(str(x))
+        except (TimeoutError, ConnectionError):        # a form that never arrives whole, or a browser gone
+            self.close_connection = True
         except Exception:
             traceback.print_exc()
             self._error(t('internal error: see the service log'), 500)
@@ -558,6 +588,9 @@ class Handler(BaseHTTPRequestHandler):
                 f'{self._chain_form(typed or {})}'
                 f'<h2>{e(t("Session"))}</h2><p class="mut">{e(t("Log out of this browser: the session ends on the server too. To come back, open the address in web-url.txt again."))}</p>'
                 f'<form method="post" action="/logout">{self._csrf()}<button class="btn sec wide">{e(t("Log out"))}</button></form>'
+                f'<p class="mut mt1">{e(t("Sessions open now, in any browser, this one included: {n}. Logging them all out ends this one too.", n=self.site.open_sessions()))}</p>'
+                f'<form method="post" action="/logout">{self._csrf()}<input type="hidden" name="all" value="1">'
+                f'<button class="btn sec wide">{e(t("Log out every session"))}</button></form>'
                 f'{close}<p class="hint">pqsb-wallet {e(VERSION)}</p>')
         self._page(t('Preferences'), body)
 
@@ -851,8 +884,13 @@ class Handler(BaseHTTPRequestHandler):
         address given and still free, or a button to give one (a browser that loads links ahead must hand out none)."""
         w = self.app.w
         got = w.receive(peek=True)
+        if got is None and unpaid:          # no new one, and those given and empty are kept for spends not sent
+            body = (f'<h1>{e(t("Receive"))}</h1><p class="note">{e(t("There is no new address yet: the last {n} given have not been paid, and the empty ones are kept for spends signed and not sent (their change, or a payment to them). Send those spends, or wait until one of the addresses is paid.", n=unpaid))}</p>')
+            return self._page(t('Receive'), body)
         if got is None:
-            body = (f'<h1>{e(t("Receive"))}</h1><p class="mut">{e(t("Every address given so far has been paid or used. Ask for a new one."))}</p>'
+            text = (t('No address given yet. Ask for one.') if not w.issued else
+                    t('Every address given so far has been paid or used. Ask for a new one.'))
+            body = (f'<h1>{e(t("Receive"))}</h1><p class="mut">{e(text)}</p>'
                     f'<form method="post" action="/receive/new">{self._csrf()}<button class="btn wide">{e(t("New address"))}</button></form>')
             return self._page(t('Receive'), body)
         i, addr = got
@@ -1057,8 +1095,15 @@ class Handler(BaseHTTPRequestHandler):
         self._page('Vaults', body)
 
     def page_vault(self, i, done=None, why=None):
+        """why: sending the spend just signed failed, and why. Then the page needs only the record: when the chain
+        source is what failed, it shows the spend, its hex and the button to send it, with no movements."""
         w = self.app.w
-        v = w.vault(i)
+        try:
+            v = w.vault(i)
+        except ChainError:
+            if why is None or not w.record(i):
+                raise
+            v = dict(index=i, address=w.address(i), coins=[], record=w.record(i), status='signed', unread=True)
         rows = ''
         for c in v['coins']:
             where = (t('{n} conf., block {h}', n=c['confirmations'], h=count(c['height'])) if c['height'] is not None
@@ -1073,13 +1118,13 @@ class Handler(BaseHTTPRequestHandler):
                          f'<span class="amt r">−{amount_n(c["value"])}</span><span class="d">{short_when(c.get("spent_time"))} {e(where)}</span></div>')
         msg = {'signed': t('Spend signed and saved. You can send it now.'),
                'broadcast': t('Spend sent: it is in the mempool now.')}.get(done)
-        if done == 'unsent':
-            msg = None
+        moves = (self._empty(t('The chain could not be read now, so the movements are not shown.')) if v.get('unread')
+                 else rows or self._empty(t('No movements')))
         body = (f'<h1>Vault {i}{status(v["status"])}</h1>' + (f'<p class="note ok">{e(msg)}</p>' if msg else '') +
                 (f'<p class="note">{e(t("Spend signed and saved, but it could not be sent: {why}. Send it again below, or from your own node.", why=why))}</p>'
-                 if done == 'unsent' else '') +
+                 if why is not None else '') +
                 f'<p class="mut">{e(status_why(v["status"]))}</p><p class="mono">{e(v["address"])}</p>'
-                f'<h2>{e(t("Movements"))}</h2><div class="list">{rows or self._empty(t("No movements"))}</div>')
+                f'<h2>{e(t("Movements"))}</h2><div class="list">{moves}</div>')
         if v['status'] == 'protected':
             body += f'<a class="btn wide" href="/send?v={i}">{e(t("Send from this vault"))}</a>'
         r = v['record']
@@ -1230,14 +1275,26 @@ def stop_signing(site):
             a.w.clean_jobs(force=True)
 
 
-LOOPBACK = ('127.0.0.1', '::1', 'localhost')
+LOOPBACK = ('127.0.0.1', 'localhost')
 
 
-def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', allow_remote=False):
-    """wallets: [(network, folder, chain source, the config's source)], the first being the network the page opens on. hosts: the host:port the
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        """A browser that went silent or away is no error: no traceback in the log for it."""
+        if isinstance(sys.exc_info()[1], (TimeoutError, ConnectionError)):
+            return
+        super().handle_error(request, client_address)
+
+
+def start(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', allow_remote=False):
+    """All serve does before it answers: the folders, the socket, and a new token in url_file, at every start (the
+    sessions are in memory, and end with the run). Returns (site, server).
+    wallets: [(network, folder, chain source, the config's source)], the first being the network the page opens on. hosts: the host:port the
     browser writes in its address bar (all others are refused); the first goes in the URL, written to url_file.
     listen: an address other than this machine's own only with allow_remote: the page is plain HTTP, and its cookie,
     which shows the words, would cross the network in clear."""
+    if ':' in listen:
+        raise SystemExit(f'listen = {listen}: the page listens on IPv4 only (127.0.0.1 by default)')
     if listen not in LOOPBACK and not allow_remote:
         raise SystemExit(f'listen = {listen} would open the page to the network, in plain HTTP: its cookie, and with it '
                          f'the 12 words, would cross it in clear. Set PQSBW_ALLOW_REMOTE=1 (allow_remote = true) only '
@@ -1249,12 +1306,18 @@ def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', al
     old = [os.path.join(d, 'web-url.txt') for _, d, *_ in wallets]      # up to 0.4 each network had its own page
     site = Site([App(d, n, node, default) for n, d, node, default in wallets], port, hosts=hosts, lang=lang,
                 url_file=url_file)
-    Handler.site = site
-    httpd = ThreadingHTTPServer((listen, port), Handler)
+    httpd = Server((listen, port), type('Handler', (Handler,), {'site': site}))
+    site.port = httpd.server_address[1]
     site.new_url()                          # a new token at every start: sessions are in memory, and end with it
     for path in old:
         if os.path.abspath(path) != os.path.abspath(url_file) and os.path.exists(path):
             os.remove(path)
+    return site, httpd
+
+
+def serve(wallets, port, url_file, listen='127.0.0.1', hosts=None, lang='en', allow_remote=False):
+    """The page, until it is stopped (start says what each argument is)."""
+    site, httpd = start(wallets, port, url_file, listen, hosts, lang, allow_remote)
     nets = ', '.join(f'{a.network} ({"a wallet" if a.w else "no wallet yet"})' for a in site.apps.values())
     print(f'listening on {listen}:{port} for {nets}; the address with its token is in {url_file} (each one works once)',
           flush=True)

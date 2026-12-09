@@ -56,11 +56,13 @@ test in `test_regtest` (the wallet) or `test_web` (the page). In the container: 
   `<details>`, menus are lists of links, an id is copied by selecting it with one click (`user-select: all`).
 - **The page's defences:** a token in the address that works once and opens a session (`Site.enter`), kept in
   memory, that ends after `SESSION_IDLE` unused, on logging out or on a restart; its cookie (named by port:
-  `pqsbw_<port>`) under a name of its own, `pqsbw.localhost`, so that no other local service gets it; the Host header
+  `pqsbw_<port>`) under a name of its own, `pqsbw.localhost`, so that the services opened as 127.0.0.1 or localhost
+  do not get it (cookies know no ports: a program on another port under this name would); the Host header
   against the configured hosts, the Origin of every POST, a CSRF field. `Referrer-Policy: same-origin` is needed: with `no-referrer`
   browsers send `Origin: null` and the forms fail. Everything written into the HTML goes through `e()`. No inline
   `style=` either: the CSP blocks it, so a class in `style.css`.
-- **A GET changes nothing.** It shows; a POST (with its CSRF field) acts. Receive shows an address already handed
+- **A GET changes nothing.** It shows; a POST (with its CSRF field) acts. One exception, on purpose: `GET /?t=…`
+  spends the token and opens a session (a link must open the page). Receive shows an address already handed
   out, and only "New address" hands one out: a browser that loads links ahead must not use up addresses.
 - **The page listens on this machine only** (`web.serve` refuses another `listen` without `allow_remote`): it is
   plain HTTP, and its cookie shows the words.

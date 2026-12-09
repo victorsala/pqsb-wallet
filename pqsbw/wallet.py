@@ -681,11 +681,9 @@ class Wallet:
         return {self.spk(j): j for j in range(n)}
 
     def _fresh(self, j):
-        """Vault j can take a payment: never signed, not the change of a spend, and nothing ever paid to it."""
-        records = self._records()
-        if j in records or any(r and r.get('change_vault') == j for r in records.values()):
-            return False
-        return not self._history(j)
+        """Vault j can take a payment: never signed, not the change of a spend, not paid by a spend signed here (sent
+        or not: two would land on it), and nothing ever paid to it."""
+        return j not in self._reserved() and not self._history(j)
 
     def spend(self, i, pays, fee_rate=None, log=None, expect=None, high_fee_ok=False):
         """Sign the one spend of vault i (pays as in plan), the change to a new vault. The spend is written to

@@ -275,6 +275,17 @@ CA = {
         "Despesa signada i desada, però no s'ha pogut enviar: {why}. Torna-la a enviar aquí sota, o des del teu node.",
     'Every address given so far has been paid or used. Ask for a new one.':
         "Totes les adreces donades fins ara ja han cobrat o s'han fet servir. Demana'n una de nova.",
+    'No address given yet. Ask for one.': "Encara no s'ha donat cap adreça. Demana'n una.",
+    'There is no new address yet: the last {n} given have not been paid, and the empty ones are kept for spends signed '
+    'and not sent (their change, or a payment to them). Send those spends, or wait until one of the addresses is paid.':
+        "Encara no hi ha cap adreça nova: les {n} últimes que s'han donat no s'han cobrat, i les buides estan reservades "
+        "per a despeses signades i no enviades (el seu canvi, o un pagament que hi fan). Envia aquestes despeses, o "
+        "espera que es cobri alguna de les adreces.",
+    'The chain could not be read now, so the movements are not shown.':
+        "Ara no s'ha pogut llegir la cadena, i no es mostren els moviments.",
+    'Sessions open now, in any browser, this one included: {n}. Logging them all out ends this one too.':
+        "Sessions obertes ara, en qualsevol navegador, aquesta inclosa: {n}. Si les tanques totes, també es tanca aquesta.",
+    'Log out every session': 'Tanca totes les sessions',
     'This wallet reads the chain from a source of your own, which sees nothing; a link to mempool.space tells mempool.space which transaction you look at.':
         "Aquesta cartera llegeix la cadena d'una font teva, que no veu res; un enllaç a mempool.space li diu quina transacció mires.",
     'The chain server chosen in Preferences stays, for the next wallet of this network.':
