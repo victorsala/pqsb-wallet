@@ -127,7 +127,7 @@ def short_when(when):
 
 CA = {
     # the statuses of a vault: name, then what it means
-    'Waiting': 'Esperant',
+    'Ready to receive': 'A punt per rebre',
     'address given, no payment yet': 'adreça donada, encara sense cap pagament',
     'Incoming': 'Entrant',
     'a payment in the mempool, not confirmed': 'un pagament al mempool, sense confirmar',
@@ -398,6 +398,9 @@ CA = {
     'All': 'Tots',
     '{given}, {n} with a balance, {x} among them all.': '{given}, {n} amb saldo, {x} entre tots.',
     'No vault with a balance': 'Cap vault amb saldo',
+    'A vault is used once. Give out only the addresses of vaults ready to receive: a spent vault never receives or pays again.':
+        'Un vault es fa servir un sol cop. Dona només les adreces dels vaults a punt per rebre: un vault gastat no torna a '
+        'rebre ni a pagar mai més.',
     '{n} conf., block {h}': '{n} conf., bloc {h}',
     'in the mempool': 'al mempool',
     'block {h}': 'bloc {h}',

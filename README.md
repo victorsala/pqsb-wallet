@@ -139,7 +139,7 @@ The page has no TLS: keep it on localhost or behind a tunnel, never open on a ne
 
 | status | meaning |
 |---|---|
-| Waiting | address given, no payment yet |
+| Ready to receive | address given, no payment yet: the only kind of vault to give out |
 | Incoming | a payment in the mempool |
 | Protected | one confirmed payment: it can be spent, once |
 | Signed | its spend is signed and not sent |

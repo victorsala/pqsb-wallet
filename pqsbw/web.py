@@ -43,7 +43,7 @@ except ImportError:                                     # the page works without
 
 MAX_ROWS = 20
 STATUS = {                                              # the name of each status, and what it means (in English: see t)
-    'waiting': ('Waiting', 'address given, no payment yet'),
+    'waiting': ('Ready to receive', 'address given, no payment yet'),
     'incoming': ('Incoming', 'a payment in the mempool, not confirmed'),
     'protected': ('Protected', 'a confirmed payment: it can be spent once'),
     'signed': ('Signed', 'the spend is signed but not sent'),
@@ -57,6 +57,20 @@ STATUS = {                                              # the name of each statu
     'unused': ('Unused', 'never given'),
 }
 WARN = ('alert', 'exposed', 'elsewhere', 'repeated')
+_SVG = ('<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" '
+        'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{}</svg>')
+ICON = {                                                # the icon of each status in the list of vaults: inline SVG,
+    'lock': '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',   # in the text colour
+    'receive': '<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>',
+    'clock': '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+    'send': '<path d="M12 20V9"/><path d="m7 14 5-5 5 5"/><path d="M5 4h14"/>',
+    'used': '<circle cx="12" cy="12" r="8"/><path d="m6.5 6.5 11 11"/>',
+    'warn': '<path d="M12 4 3 20h18z"/><path d="M12 10v4"/><path d="M12 17h.01"/>',
+    'free': '<circle cx="12" cy="12" r="7" stroke-dasharray="3 3"/>',
+}
+STATUS_ICON = {'waiting': ('receive', 'out'), 'incoming': ('clock', 'wait'), 'protected': ('lock', ''),
+               'signed': ('send', 'wait'), 'outgoing': ('send', 'wait'), 'spent': ('used', 'dead'), 'unused': ('free', 'dead'),
+               **{s: ('warn', 'bad') for s in WARN}}
 ORIGIN = {'import': 'rebuilt from the chain when the words were imported: it was already there, and only the one with '
                     'the words can spend a vault',
           'change': 'rebuilt from the chain: this copy did not sign it, but its change goes to a new vault only the one '
@@ -867,15 +881,23 @@ class Handler(BaseHTTPRequestHandler):
         pick = vs if show == 'all' else [v for v in vs if v['balance'] or v['status'] in ('signed', 'outgoing') + WARN]
         tabs = ''.join(f'<a href="/vaults?show={k}" class="{"on" if k == show else ""}">{e(t(n))}</a>'
                        for k, n in (('balance', 'With a balance'), ('all', 'All')))
-        items = ''.join(f'<a class="item" href="/vault/{v["index"]}">'
-                        f'<span class="ic{" bad" if v["status"] in WARN else "" if v["balance"] else " out"}">{v["index"]}</span>'
-                        f'<span class="t">Vault {v["index"]}{status(v["status"])}</span>'
-                        f'<span class="amt r">{amount_n(v["balance"]) if v["balance"] else ""}</span>'
-                        f'<span class="d mono">{e(v["address"])}</span></a>' for v in reversed(pick))
+        def row(v):
+            # Only a vault ready to receive shows its whole address: it is the one to give. A spent one is struck out,
+            # as it must never be paid again.
+            icon, tone = STATUS_ICON.get(v['status'], ('free', 'dead'))
+            a = v['address']
+            shown = e(a) if v['status'] == 'waiting' else f'<span class="sh" title="{e(a)}">{e(short_addr(a))}</span>'
+            return (f'<a class="item v-{e(v["status"])}" href="/vault/{v["index"]}">'
+                    f'<span class="ic {tone}">{_SVG.format(ICON[icon])}</span>'
+                    f'<span class="t">Vault {v["index"]}{status(v["status"])}</span>'
+                    f'<span class="amt r{"" if v["balance"] else " zero"}">{amount_n(v["balance"]) if v["balance"] else "0"} <span class="u">{e(unit())}</span></span>'
+                    f'<span class="d mono">{shown}</span></a>')
+        items = ''.join(row(v) for v in reversed(pick))
         given = plural(len(vs), '{n} vault given', '{n} vaults given')
         body = (f'<h1>Vaults</h1><p class="mut">{e(t("{given}, {n} with a balance, {x} among them all.", given=given, n=s["total"]["with_balance"], x=amount(s["total"]["balance"])))}</p>'
                 f'<div class="tabs">{tabs}</div>'
-                f'<div class="list">{items or self._empty(t("No vault with a balance"))}</div>')
+                f'<div class="list">{items or self._empty(t("No vault with a balance"))}</div>'
+                f'<p class="foot-note">{e(t("A vault is used once. Give out only the addresses of vaults ready to receive: a spent vault never receives or pays again."))}</p>')
         self._page('Vaults', body)
 
     def page_vault(self, i, done=None):

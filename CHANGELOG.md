@@ -1,5 +1,12 @@
 # Changes
 
+## 0.7.1
+
+- The list of vaults is easier to read: each row has an icon for its status (a padlock when protected, a crossed
+  circle when spent), every amount carries its unit, and only a vault ready to receive shows its whole address. The
+  others show it shortened, and a spent one struck out, as it must never be paid again.
+- "Waiting" is now "Ready to receive", which says what the vault is for.
+
 ## 0.7.0
 
 - Mainnet, to play with real bitcoin. Not audited: put in only what you can afford to lose. Its pages carry a band

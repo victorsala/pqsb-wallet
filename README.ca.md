@@ -101,7 +101,7 @@ La configuració (el node, la carpeta de dades, el port, l'idioma...) va per var
 
 | estat | significat |
 |---|---|
-| Esperant | adreça donada, encara sense cap pagament |
+| A punt per rebre | adreça donada, encara sense cap pagament: l'únic tipus de vault que s'ha de donar |
 | Entrant | un pagament al mempool |
 | Protegida | un pagament confirmat: es pot gastar, un cop |
 | Signada | la despesa és signada però no emesa |
