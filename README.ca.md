@@ -14,9 +14,10 @@ Com que fa servir SegWit PQSB (`p2wsh-tags`, nivell 80), les seves despeses cabe
 
 > **Experimental i sense auditar. Posa-hi només el que et puguis permetre perdre.** Ningú no ha revisat aquest codi, ni el disseny i el codi de PQSB en què es basa, i les 12 paraules es guarden en clar a la màquina on corre. Mainnet hi és perquè puguis provar-la amb bitcoin de veritat (només quantitats petites). Prova-la abans a signet, on les monedes són gratis.
 
-![La pàgina d'inici, Rebre i l'historial d'una cartera de demostració a regtest](docs/img/screens-ca.png)
+![La pàgina d'inici, Rebre i Enviar d'una cartera a signet](docs/img/screens-1-ca.png)
+![Els vaults, l'historial i un vault amb la despesa al mempool](docs/img/screens-2-ca.png)
 
-*Una cartera de demostració a regtest: la pàgina d'inici, Rebre i l'historial.*
+*Una cartera a signet. A dalt: la pàgina d'inici, Rebre i Enviar. A baix: els vaults, l'historial i un vault amb la despesa al mempool.*
 
 ## Què fa
 
