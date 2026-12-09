@@ -1,5 +1,9 @@
 # Changes
 
+## 0.7.2
+
+- Each row of the history shows its date next to its time (8 Dec 16:39), and the year when it is not this one.
+
 ## 0.7.1
 
 - The list of vaults is easier to read: each row has an icon for its status (a padlock when protected, a crossed

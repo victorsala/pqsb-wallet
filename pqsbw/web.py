@@ -116,10 +116,6 @@ def short_addr(a):
     return f'{a[:10]}…{a[-6:]}'
 
 
-def when_hm(when):
-    return time.strftime('%H:%M', time.localtime(when)) if when else ''
-
-
 def grouped(addr):
     return ' '.join(addr[k:k + 4] for k in range(0, len(addr), 4))
 
@@ -1003,7 +999,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             state, dot = (f'{n}/6 conf.', 'conf') if n < 6 else ('', '')
             long = t('{c}, block {h}', c=plural(n, '{n} confirmation', '{n} confirmations'), h=count(h['height']))
-        sub = ' · '.join(x for x in (when_hm(h['time']), state) if x)
+        sub = ' · '.join(x for x in (short_when(h['time'], day=True), state) if x)
         sub = e(sub) + (f'<i class="dot {dot}"></i>' if dot else '')
         v, chip, left = h['vault'], '<span class="nochip"></span>', ''
         if h['kind'] == 'in':

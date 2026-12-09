@@ -116,13 +116,16 @@ def day_label(when):
     return f'{lt.tm_mday} {m}' + (f' {lt.tm_year}' if other_year else '')
 
 
-def short_when(when):
-    """The time today; the day and the time on another day."""
+def short_when(when, day=False):
+    """The time today; the day and the time on another day, or always with day=True: '8 Dec 16:39', '8 des. 16:39',
+    with the year when it is not this one."""
     if not when:
         return ''
     lt, today = time.localtime(when), time.localtime()
-    day = '' if lt[:3] == today[:3] else f'{lt.tm_mday} {MONTHS[lang()][lt.tm_mon - 1]} '
-    return f'{day}{lt.tm_hour:02d}:{lt.tm_min:02d}'
+    on = ''
+    if day or lt[:3] != today[:3]:
+        on = f'{lt.tm_mday} {MONTHS[lang()][lt.tm_mon - 1]} ' + (f'{lt.tm_year} ' if lt.tm_year != today.tm_year else '')
+    return f'{on}{lt.tm_hour:02d}:{lt.tm_min:02d}'
 
 
 CA = {
