@@ -22,9 +22,15 @@ def _node(datadir, network):
     return connect(network, datadir)
 
 
-def _wallet(a):
+def _words():
+    """The 12 words, typed: they are kept nowhere, so each command that needs a vault asks for them (from a pipe too)."""
+    return getpass.getpass('12 words: ') if sys.stdin.isatty() else sys.stdin.readline()
+
+
+def _wallet(a, words=True):
+    """The wallet of the command; words=False for what needs no vault (the hex of a spend signed already, sending it)."""
     d = _datadir(a)
-    return Wallet(d, _node(d, a.network))
+    return Wallet(d, _node(d, a.network), _words() if words else None)
 
 
 def sats(v):
@@ -41,7 +47,7 @@ def cmd_init(a):
         if on != a.network:
             raise ChainError(f'{named.describe()} is on {on or "another chain"}, not on {a.network}')
     if a.restore:
-        phrase = getpass.getpass('12 words: ') if sys.stdin.isatty() else sys.stdin.readline()
+        phrase = _words()
         birth = a.birth or 0                    # from the first block, unless you know when it was made
     else:
         phrase = bip39.new_phrase()
@@ -54,8 +60,9 @@ def cmd_init(a):
         write_private(os.path.join(d, 'config.json'), json.dumps(own) + '\n')
     print(f'wallet made in {d} ({a.network}), its coins read from block {birth:,}')
     if a.network not in TEST_NETWORKS:
-        print('mainnet: real bitcoin, and this wallet has not been audited. Put in only what you can afford to lose; '
-              f'the words are kept in {d}/seed.json, not encrypted.', file=sys.stderr)
+        print('mainnet: real bitcoin, and this wallet has not been audited. Put in only what you can afford to lose.',
+              file=sys.stderr)
+    print('the words are not kept: every command that needs a vault asks for them', file=sys.stderr)
     if not a.restore:
         print('the 12 words' + (' (a test network):' if a.network in TEST_NETWORKS else ' (write them down by hand):'),
               bip39.normalize(phrase))
@@ -131,14 +138,14 @@ def cmd_send(a):
 
 
 def cmd_hex(a):
-    r = _wallet(a).record(a.vault)
+    r = _wallet(a, words=False).record(a.vault)
     if not r:
         sys.exit(f'vault {a.vault} has no signed spend')
     print(r['hex'])
 
 
 def cmd_broadcast(a):
-    print('broadcast', _wallet(a).broadcast(a.vault))
+    print('broadcast', _wallet(a, words=False).broadcast(a.vault))
 
 
 def cmd_lock_json(a):

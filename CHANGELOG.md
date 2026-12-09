@@ -1,5 +1,22 @@
 # Changes
 
+## 0.9.0
+
+- The 12 words are no longer kept on the disk. `wallet.json` takes the place of `seed.json`: the network, the first
+  block to read and a check of the words (a hash of their seed), so that other words are refused.
+- The page asks for the 12 words to open a wallet, and holds them in memory for that browser only: another browser
+  types them too. It forgets them after 30 minutes unused, on Lock (Home and Preferences), on logging out, on Close
+  and when the page restarts, even if no request comes.
+- Signing a spend asks for three of the words, as Close does.
+- "Show the words" is gone. A wallet of 0.8.9 or before still has its words in `seed.json`: the page shows them once
+  more on request, and the first time they are typed right `wallet.json` is written and `seed.json` erased.
+- The command line asks for the words (without echo, or as a line from a pipe) in every command that needs a vault;
+  `hex` and `broadcast` do not.
+- The Python API: `Wallet(folder, source, words)`, `Wallet.opened`, `Wallet.check_words`; `Wallet.phrase()` and the
+  BIP39 passphrase of `Wallet.create` are gone (no page or command used the passphrase).
+- `tests/wallet_format/0.9.0`, next to `0.8.8`: `test_format` checks that the words of a 0.8.8 folder turn it into
+  the 0.9.0 one, byte for byte, and that a 0.9.0 folder is written back the same.
+
 ## 0.8.9
 
 - The files of a wallet are read and written in one place, `pqsbw/core/store.py` (`FileStore`): the words, the

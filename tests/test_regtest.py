@@ -33,6 +33,19 @@ def no_cookie():
         raise AssertionError('read a cookie that is not there')
 
 
+WORDS = {}                  # the words of each wallet folder of a run: not kept on the disk, so each opening types them
+
+
+def create(path, network, phrase, **k):
+    """Wallet.create, the words kept here for opening it: Wallet(path, node, words(path))."""
+    Wallet.create(path, network, phrase, **k)
+    WORDS[path] = phrase
+
+
+def words(path):
+    return WORDS[path]
+
+
 def faucet(method, *params):
     return node.call(method, *params, wallet='faucet')
 
@@ -184,12 +197,31 @@ def main():
     tmp = tempfile.mkdtemp(prefix='pqsbw-test-')
     try:
         phrase = bip39.new_phrase()
-        Wallet.create(os.path.join(tmp, 'a'), 'regtest', phrase)
-        w = Wallet(os.path.join(tmp, 'a'), node)
-        assert oct(os.stat(os.path.join(tmp, 'a', 'seed.json')).st_mode & 0o777) == '0o600'
+        create(os.path.join(tmp, 'a'), 'regtest', phrase)
+        w = Wallet(os.path.join(tmp, 'a'), node, words(os.path.join(tmp, 'a')))
+        assert oct(os.stat(os.path.join(tmp, 'a', 'wallet.json')).st_mode & 0o777) == '0o600'
         assert oct(os.stat(os.path.join(tmp, 'a')).st_mode & 0o777) == '0o700'
-        assert list(json.load(open(os.path.join(tmp, 'a', 'seed.json')))) == keys('seed.json')    # the format of 0.8.8
+        assert list(json.load(open(os.path.join(tmp, 'a', 'wallet.json')))) == keys('wallet.json')    # the format of 0.9.0
         assert raw(os.path.join(tmp, 'a'), 'state.json') == b'{"issued": 0}\n'
+        assert sorted(os.listdir(os.path.join(tmp, 'a'))) == ['state.json', 'vaults', 'wallet.json']
+
+        # the words are kept nowhere: without them the wallet reads its files but shows no vault; others are refused
+        bare = Wallet(os.path.join(tmp, 'a'), node)
+        assert not bare.opened and w.opened and bare.issued == 0 and bare.record(0) is None
+        refused(lambda: bare.address(0), 'not open: this needs its 12 words')
+        refused(lambda: bare.scan(), 'not open: this needs its 12 words')
+        refused(lambda: Wallet(os.path.join(tmp, 'a'), node, bip39.new_phrase()), 'not the 12 words of this wallet')
+        try:
+            Wallet(os.path.join(tmp, 'a'), node, ' '.join(phrase.split()[:11]))
+            raise AssertionError('opened with 11 words')
+        except ValueError as e:
+            assert '12 words' in str(e), e
+        assert Wallet(os.path.join(tmp, 'a'), node, phrase.upper().replace(' ', '\n')).address(0) == w.address(0)
+        ws = phrase.split()
+        assert w.check_words({0: ws[0].upper(), 5: ws[5], 11: ws[11]}) and not bare.check_words({0: ws[0]})
+        assert not w.check_words({0: ws[0], 5: 'zoo' if ws[5] != 'zoo' else 'abandon'}) and not w.check_words({})
+        assert not w.check_words({12: 'abandon'})
+        print('the words kept nowhere, and refused if they are not this wallet\'s: ok')
 
         # receive: a new vault once the last one is paid, the same one while it is not
         i0, a0 = w.receive()
@@ -231,7 +263,7 @@ def main():
         refused(lambda: w.spend(0, [(to, 50_000)], 2, expect='0' * 32), 'not the one you checked')
         checked = plan_id(w.plan(0, [(to, 50_000)], fee_rate=2))     # the same payments at another rate: another fee
         refused(lambda: w.spend(0, [(to, 50_000)], 3, expect=checked), 'not the one you checked')
-        wf = Wallet(os.path.join(tmp, 'a'), Estimate(node, 0.4))     # under 1: counts as 1, the least it signs
+        wf = Wallet(os.path.join(tmp, 'a'), Estimate(node, 0.4), words(os.path.join(tmp, 'a')))     # under 1: counts as 1, the least it signs
         assert [k for k, _ in wf.plan(0, [(to, 50_000)], fee_rate=11)['high_fee']] == ['times']
         assert wf.plan(0, [(to, 50_000)], fee_rate=9)['high_fee'] == []
         refused(lambda: w.plan(0, [(to, 1_000)], fee_rate=float('inf')), 'not a number')
@@ -254,10 +286,10 @@ def main():
 
         # a chain source that says a coin is worth ten times more, with the funding transaction rewritten to match: its
         # txid is not the one it names, so nothing is signed and the vault can still make its one spend
-        wl = Wallet(os.path.join(tmp, 'a'), Liar(node, w.spk(1), 10))
+        wl = Wallet(os.path.join(tmp, 'a'), Liar(node, w.spk(1), 10), words(os.path.join(tmp, 'a')))
         assert wl.vault(1)['balance'] == 500_000
         refused(lambda: wl.spend(1, [(to, 100_000)]), 'not the one it names')
-        wl = Wallet(os.path.join(tmp, 'a'), Liar(node, w.spk(1), 10, hex_too=False))   # the real funding transaction
+        wl = Wallet(os.path.join(tmp, 'a'), Liar(node, w.spk(1), 10, hex_too=False), words(os.path.join(tmp, 'a')))   # the real funding transaction
         refused(lambda: wl.spend(1, [(to, 100_000)]), 'does not pay this vault')
         assert w.record(1) is None and status(w, 1) == 'protected' and w.issued == 2, (w.record(1), w.issued)
         print('a chain source that lies about an amount: ok (nothing signed)')
@@ -318,8 +350,8 @@ def main():
         print('lock.json: ok')
 
         # a restore from the words alone, in another folder: every spend already on the chain is this wallet's
-        Wallet.create(os.path.join(tmp, 'b'), 'regtest', phrase, restore=True)
-        b = Wallet(os.path.join(tmp, 'b'), node)
+        create(os.path.join(tmp, 'b'), 'regtest', phrase, restore=True)
+        b = Wallet(os.path.join(tmp, 'b'), node, words(os.path.join(tmp, 'b')))
         sb = b.scan()
         assert sb['total'] == s['total'], (sb['total'], s['total'])
         assert [v['address'] for v in sb['vaults']] == [v['address'] for v in s['vaults']]
@@ -383,7 +415,7 @@ def main():
                                          c.get('spent_tx')) for c in coins) for s, coins in h.items()}
             assert norm(ex.history(spks, w.birth)) == norm(node.history(spks, w.birth))
             assert sum(len(t) > 2 for t in [fake.address_txs(ex._address(s))[1] for s in spks]) >= 1   # one took 2 pages
-            we = Wallet(os.path.join(tmp, 'a'), ex)
+            we = Wallet(os.path.join(tmp, 'a'), ex, words(os.path.join(tmp, 'a')))
             se, sn = we.scan(), w.scan()
             assert se['total'] == sn['total'] and [(v['index'], v['status'], v['balance']) for v in se['vaults']] == \
                 [(v['index'], v['status'], v['balance']) for v in sn['vaults']], (se['total'], sn['total'])
@@ -418,8 +450,8 @@ def main():
 
         # closing waits until the wallet's spends are confirmed; a close cut short leaves a wallet that adopts its
         # spends again from the chain, as after an import
-        Wallet.create(os.path.join(tmp, 'd'), 'regtest', bip39.new_phrase())
-        wd = Wallet(os.path.join(tmp, 'd'), node)
+        create(os.path.join(tmp, 'd'), 'regtest', bip39.new_phrase())
+        wd = Wallet(os.path.join(tmp, 'd'), node, words(os.path.join(tmp, 'd')))
         fund(wd.receive()[1], 40_000)
         mine()
         rd = wd.spend(0, [(to, 10_000)])
@@ -444,7 +476,7 @@ def main():
         finally:
             os.unlink = unlink
         assert wd.record(0) is None and json.load(open(os.path.join(tmp, 'd', 'state.json'))).get('adopt') is True
-        wd = Wallet(os.path.join(tmp, 'd'), node)
+        wd = Wallet(os.path.join(tmp, 'd'), node, words(os.path.join(tmp, 'd')))
         assert wd.scan()['vaults'][0]['status'] == 'spent', wd.last['vaults'][0]
         assert wd.record(0)['txid'] == rd['txid'] and wd.record(0)['recovered_by'] == 'import', wd.record(0)
         wd.forget()
@@ -454,8 +486,8 @@ def main():
         # new addresses stop at GAP - 1 unpaid in a row, so a restore from the words finds every payment; the first
         # scan after an import, and scan(deep=True), look RESTORE_GAP vaults past the last one used
         pe = bip39.new_phrase()
-        Wallet.create(os.path.join(tmp, 'e'), 'regtest', pe)
-        we = Wallet(os.path.join(tmp, 'e'), node)
+        create(os.path.join(tmp, 'e'), 'regtest', pe)
+        we = Wallet(os.path.join(tmp, 'e'), node, words(os.path.join(tmp, 'e')))
         assert we.receive()[0] == 0
         for k in range(1, GAP - 1):
             assert we.receive(new=True)[0] == k
@@ -471,8 +503,8 @@ def main():
         assert we.scan()['total']['confirmed'] == 1_500_000
         assert we.scan(deep=True)['total']['confirmed'] == 1_520_000 and we.issued == far + 1, we.issued
         assert we.scan()['total']['confirmed'] == 1_520_000         # known from now on
-        Wallet.create(os.path.join(tmp, 'f'), 'regtest', pe, restore=True)
-        assert Wallet(os.path.join(tmp, 'f'), node).scan()['total']['confirmed'] == 1_520_000
+        create(os.path.join(tmp, 'f'), 'regtest', pe, restore=True)
+        assert Wallet(os.path.join(tmp, 'f'), node, words(os.path.join(tmp, 'f'))).scan()['total']['confirmed'] == 1_520_000
         print('new addresses stop at GAP - 1 unpaid, and a restore looks further: ok')
 
         # a coin made up by the first server of a Failover: the backup does not show it, so nothing is signed; with
@@ -480,11 +512,11 @@ def main():
         made = Tx(2, 0)
         made.inputs.append(Input('11' * 32, 0))
         made.outputs.append((5_000_000, we.spk(5)))
-        wi = Wallet(os.path.join(tmp, 'e'), Failover(Inventor(node, we.spk(5), made), node))
+        wi = Wallet(os.path.join(tmp, 'e'), Failover(Inventor(node, we.spk(5), made), node), words(os.path.join(tmp, 'e')))
         assert wi.vault(5)['status'] == 'protected' and wi.vault(5)['balance'] == 5_000_000
         refused(lambda: wi.spend(5, [(to, 1_000_000)]), 'does not show the coin of vault 5 confirmed and unspent')
         assert we.record(5) is None and we.vault(5)['status'] == 'waiting'
-        rf = Wallet(os.path.join(tmp, 'e'), Failover(node, node)).spend(far, [(to, None)])
+        rf = Wallet(os.path.join(tmp, 'e'), Failover(node, node), words(os.path.join(tmp, 'e'))).spend(far, [(to, None)])
         assert rf['amount'] == 20_000 - rf['fee'], rf
         we.broadcast(far)
         mine()
@@ -496,12 +528,12 @@ def main():
         forged = Tx(2, 0)
         forged.inputs.append(Input(c18['txid'], c18['vout'], witness=[bytes(71), we.lock(GAP - 2).script]))
         forged.outputs.append((1_400_000, bytes.fromhex('0014' + '22' * 20)))
-        Wallet.create(os.path.join(tmp, 'g'), 'regtest', pe, restore=True)
-        wg = Wallet(os.path.join(tmp, 'g'), Forger(node, we.spk(GAP - 2), forged))
+        create(os.path.join(tmp, 'g'), 'regtest', pe, restore=True)
+        wg = Wallet(os.path.join(tmp, 'g'), Forger(node, we.spk(GAP - 2), forged), words(os.path.join(tmp, 'g')))
         assert wg.scan()['vaults'][GAP - 2]['status'] == 'elsewhere' and wg.record(GAP - 2) is None
-        assert Wallet(os.path.join(tmp, 'g'), node).vault(GAP - 2)['status'] == 'protected'
+        assert Wallet(os.path.join(tmp, 'g'), node, words(os.path.join(tmp, 'g'))).vault(GAP - 2)['status'] == 'protected'
         t0 = time.time()
-        assert Wallet(os.path.join(tmp, 'g'), node)._signed_with_words(far, we.vault(far)['coins'][0]) is not None
+        assert Wallet(os.path.join(tmp, 'g'), node, words(os.path.join(tmp, 'g')))._signed_with_words(far, we.vault(far)['coins'][0]) is not None
         print(f'a spend a source makes up is not adopted: ok (a real one checked in {time.time() - t0:.2f} s)')
 
         # job files left by a signing whose process died hold a vault's secrets: opening the wallet removes them,
@@ -513,11 +545,11 @@ def main():
         fd = os.open(os.path.join(tmp, 'e', 'vaults', '4.lock'), os.O_RDWR | os.O_CREAT, 0o600)
         fcntl.flock(fd, fcntl.LOCK_EX)
         try:
-            Wallet(os.path.join(tmp, 'e'), node)
+            Wallet(os.path.join(tmp, 'e'), node, words(os.path.join(tmp, 'e')))
         finally:
             os.close(fd)
         assert not os.path.exists(left) and os.path.exists(os.path.join(busy, 'x.qsbjob'))
-        Wallet(os.path.join(tmp, 'e'), node)
+        Wallet(os.path.join(tmp, 'e'), node, words(os.path.join(tmp, 'e')))
         assert not os.path.exists(busy)
         print('job files left behind are removed on opening: ok')
 
@@ -534,7 +566,7 @@ def main():
             assert [s.url for s in chainmod.witnesses(Esplora(one.url, 'regtest', mine=True), 'regtest')] == [one.url]
             assert chainmod.witnesses(node, 'regtest') == [node]
             assert chainmod.witnesses(Failover(lone, node), 'regtest') == [lone, node]
-            wl = Wallet(os.path.join(tmp, 'e'), Inventor(lone, we.spk(5), made))
+            wl = Wallet(os.path.join(tmp, 'e'), Inventor(lone, we.spk(5), made), words(os.path.join(tmp, 'e')))
             assert wl.vault(5)['status'] == 'protected'
             refused(lambda: wl.spend(5, [(to, 1_000_000)]), 'mark it so in Preferences')
             assert we.record(5) is None
@@ -547,8 +579,8 @@ def main():
 
         # the change never lands on a vault of this wallet that the same spend pays (an address this copy had not
         # given yet), and a signed spend that pays one keeps it from being handed out
-        Wallet.create(os.path.join(tmp, 'h'), 'regtest', bip39.new_phrase())
-        wh = Wallet(os.path.join(tmp, 'h'), node)
+        create(os.path.join(tmp, 'h'), 'regtest', bip39.new_phrase())
+        wh = Wallet(os.path.join(tmp, 'h'), node, words(os.path.join(tmp, 'h')))
         assert wh.receive(new=True)[0] == 0
         fund(wh.address(0), 200_000)
         mine()
@@ -572,7 +604,7 @@ def main():
         second = fund(wh.address(j), 40_000)
         mine()
         refused(lambda: wh.plan(j, [(to, 10_000)], 2), 'paid 2 times')
-        wd = Wallet(os.path.join(tmp, 'h'), Failover(Hider(node, second), node))
+        wd = Wallet(os.path.join(tmp, 'h'), Failover(Hider(node, second), node), words(os.path.join(tmp, 'h')))
         assert wd.vault(j)['status'] == 'protected'
         refused(lambda: wd.spend(j, [(to, 10_000)], 2), 'shows 2 coins paid to vault')
         assert wh.record(j) is None
@@ -607,35 +639,35 @@ def main():
             print('unspent, on a node and an Esplora server: ok')
 
             # Close asks every server: a first one that says the spend in the mempool is confirmed is not enough
-            refused(lambda: Wallet(os.path.join(tmp, 'h'), Failover(Settled(node), node)).forget(),
+            refused(lambda: Wallet(os.path.join(tmp, 'h'), Failover(Settled(node), node), words(os.path.join(tmp, 'h'))).forget(),
                     'does not show the spend of vault 1 with 1 confirmation yet')
-            assert os.path.exists(os.path.join(tmp, 'h', 'seed.json')) and wh.record(1)
+            assert os.path.exists(os.path.join(tmp, 'h', 'wallet.json')) and wh.record(1)
             other = FakeEsplora(node)       # one Esplora server, not one's own: the network's default is asked too
             chainmod.DEFAULT_ESPLORA['regtest'] = other.url
             try:
-                refused(lambda: Wallet(os.path.join(tmp, 'h'), Settled(Esplora(fake.url, 'regtest'))).forget(),
+                refused(lambda: Wallet(os.path.join(tmp, 'h'), Settled(Esplora(fake.url, 'regtest')), words(os.path.join(tmp, 'h'))).forget(),
                         f'{other.url} does not show the spend of vault 1 with 1 confirmation yet')
             finally:
                 del chainmod.DEFAULT_ESPLORA['regtest']
                 other.close()
-            assert os.path.exists(os.path.join(tmp, 'h', 'seed.json')) and wh.record(1)
+            assert os.path.exists(os.path.join(tmp, 'h', 'wallet.json')) and wh.record(1)
             mine()
             SETTLED['regtest'] = 3          # the confirmations are counted, not only the spend being in a block
             try:
-                refused(lambda: Wallet(os.path.join(tmp, 'h'), Failover(Settled(node), node)).forget(),
+                refused(lambda: Wallet(os.path.join(tmp, 'h'), Failover(Settled(node), node), words(os.path.join(tmp, 'h'))).forget(),
                         'does not show the spend of vault 1 with 3 confirmations yet')
             finally:
                 del SETTLED['regtest']
-            assert os.path.exists(os.path.join(tmp, 'h', 'seed.json')) and wh.record(1)
+            assert os.path.exists(os.path.join(tmp, 'h', 'wallet.json')) and wh.record(1)
             print('Close asks every server about the confirmations, and counts them: ok')
 
             # the second opinion also wants the coin confirmed, with its amount and script, from every server
             hw = os.path.join(tmp, 'h')
             for change in ({'confirmed': False}, {'value': c2['value'] + 1}, {'script': '00' * 34}):
-                refused(lambda: Wallet(hw, Failover(node, Unsure(node, c2['txid'], change))).spend(2, [(to, 10_000)], 2),
+                refused(lambda: Wallet(hw, Failover(node, Unsure(node, c2['txid'], change)), words(hw)).spend(2, [(to, 10_000)], 2),
                         'does not show the coin of vault 2 confirmed and unspent')
             for liar in (Hider(node, c2['txid']), Forger(node, wh.spk(2), made)):    # no coin there, or spent
-                refused(lambda: Wallet(hw, Failover(node, liar)).spend(2, [(to, 10_000)], 2),
+                refused(lambda: Wallet(hw, Failover(node, liar), words(hw)).spend(2, [(to, 10_000)], 2),
                         'does not show the coin of vault 2 as the only one, unspent')
             assert wh.record(2) is None
             print('the second opinion compares every part of the coin: ok')
@@ -685,23 +717,23 @@ def main():
         shutil.copytree(os.path.join(tmp, 'h'), os.path.join(tmp, 'h2'))
         with open(os.path.join(tmp, 'h2', 'vaults', '0.json'), 'r+') as f:
             f.truncate(40)
-        refused(lambda: Wallet(os.path.join(tmp, 'h2'), node).scan(), 'the whole wallet stops here')
+        refused(lambda: Wallet(os.path.join(tmp, 'h2'), node, words(os.path.join(tmp, 'h'))).scan(), 'the whole wallet stops here')
         print('a record that cannot be read: ok')
 
         # Close removes job files a dead signing left
         jd = os.path.join(tmp, 'h', 'vaults', '7.jobs')
         os.makedirs(jd, mode=0o700)
         open(os.path.join(jd, 'x.qsbjob'), 'w').write('secret')
-        Wallet(os.path.join(tmp, 'h'), node)         # opening removes them already: put them back, as a crash would
+        Wallet(os.path.join(tmp, 'h'), node, words(os.path.join(tmp, 'h')))         # opening removes them already: put them back, as a crash would
         os.makedirs(jd, mode=0o700)
         open(os.path.join(jd, 'x.qsbjob'), 'w').write('secret')
         wh.forget()
-        assert not os.path.exists(jd) and not os.path.exists(os.path.join(tmp, 'h', 'seed.json'))
+        assert not os.path.exists(jd) and not os.path.exists(os.path.join(tmp, 'h', 'wallet.json'))
         print('Close leaves no job files: ok')
 
         # another phrase sees none of it
-        Wallet.create(os.path.join(tmp, 'c'), 'regtest', bip39.new_phrase())
-        assert Wallet(os.path.join(tmp, 'c'), node).scan()['vaults'] == []
+        create(os.path.join(tmp, 'c'), 'regtest', bip39.new_phrase())
+        assert Wallet(os.path.join(tmp, 'c'), node, words(os.path.join(tmp, 'c'))).scan()['vaults'] == []
         print('all passed')
     finally:
         shutil.rmtree(tmp)

@@ -1,10 +1,12 @@
 """The wallet: vaults from 12 words, their coins from the chain, and one spend per vault.
 
-Its files, in its data directory, are those of pqsbw/core/store.py (FileStore): the words, the state, and the record
-of each spend, written before it is shown.
+Its files, in its data directory, are those of pqsbw/core/store.py (FileStore): wallet.json, the state, and the
+record of each spend, written before it is shown. The 12 words are not among them: they are typed to open the wallet,
+and kept only in the memory of what opened it.
 """
 import contextlib
 import hashlib
+import hmac
 import json
 import math
 import struct
@@ -40,6 +42,12 @@ class Unpaid(WalletError):
 
 
 
+def words_check(seed):
+    """What wallet.json keeps to know that the words typed are this wallet's: a hash of their seed. Twelve words hold
+    128 bits, out of reach of any search, and the vaults on the chain would confirm a guess as well."""
+    return hashlib.sha256(b'pqsbw words check\0' + seed).hexdigest()[:16]
+
+
 def plan_id(p):
     """A fingerprint of what a plan pays: its coin, every output and the fee. A spend is signed only as it was checked."""
     d = [p['coin']['txid'], p['coin']['vout'], p['coin']['value'], [[o['script'], o['amount']] for o in p['payments']],
@@ -57,10 +65,15 @@ def paid(rec):
 
 
 class Wallet:
-    def __init__(self, datadir, node):
+    def __init__(self, datadir, node, phrase=None):
+        """The wallet of datadir. phrase: its 12 words, typed; without them it reads its files and sends a spend
+        signed already, and refuses whatever needs a vault (an address, a scan, a signature). A folder of 0.8.9 or
+        before still holds the words, in seed.json: once they are typed right, wallet.json takes its place and
+        seed.json is erased."""
         self.dir, self.node = datadir, node
         self.store = FileStore(datadir)
-        d = self.store.seed()
+        pub, old = self.store.public(), self.store.seed()
+        d = pub or old
         if not d:
             raise WalletError(f'no wallet in {datadir}: run init first')
         if d.get('scheme') != derive.SCHEME:
@@ -70,28 +83,49 @@ class Wallet:
             raise WalletError(f'{datadir} holds a wallet for {self.network}: this version runs on '
                               f'{", ".join(NETWORKS)} only')
         self.birth = d.get('birth', 0)          # the first block that can hold its coins
-        self._seed = bip39.seed(d['phrase'], d.get('passphrase', ''))
+        self._seed = self._words = None         # with the words only
         self._locks = {}
         self.last = None                        # the last scan
         self._signing = set()                   # the vaults this process is signing now
         self.clean_jobs()
+        if phrase is not None:
+            self._open(phrase, pub, old)
+
+    def _open(self, phrase, pub, old):
+        phrase = bip39.check(phrase)            # ValueError: not 12 words of BIP39, or a wrong checksum
+        if old and old.get('passphrase'):
+            raise WalletError(f'{self.dir}: a wallet with a BIP39 passphrase, which this version does not open')
+        seed = bip39.seed(phrase)
+        right = (hmac.compare_digest(words_check(seed), str(pub.get('check', ''))) if pub else
+                 hmac.compare_digest(phrase.encode(), bip39.normalize(old['phrase']).encode()))
+        if not right:
+            raise WalletError('those are not the 12 words of this wallet')
+        if old:                                 # up to 0.8.9 the words were on the disk: they leave it now
+            self.store.migrate(pub or dict({k: v for k, v in old.items() if k != 'phrase'}, check=words_check(seed)))
+        self._seed, self._words = seed, phrase.split()
+
+    @property
+    def opened(self):
+        """Whether it has its words: what needs a vault works."""
+        return self._seed is not None
 
     @staticmethod
-    def create(datadir, network, phrase, passphrase='', birth=0, restore=False):
-        """A wallet in datadir. restore: the words of a wallet used before, so its first scan takes every spend already
+    def create(datadir, network, phrase, birth=0, restore=False):
+        """A wallet in datadir, from its words, which are not kept: wallet.json holds only a check of them (Wallet then
+        opens it with them). restore: the words of a wallet used before, so its first scan takes every spend already
         on the chain as its own (only the words can sign a vault)."""
         if network not in NETWORKS:
             raise WalletError(f'this version runs on {", ".join(NETWORKS)} only, not {network}')
-        phrase = bip39.normalize(phrase)
-        bip39.check(phrase)
-        d = dict(scheme=derive.SCHEME, network=network, phrase=phrase, birth=int(birth), created=int(time.time()))
-        if passphrase:
-            d['passphrase'] = passphrase
+        d = dict(scheme=derive.SCHEME, network=network, birth=int(birth), created=int(time.time()),
+                 check=words_check(bip39.seed(phrase)))
         FileStore(datadir).create(d, dict(issued=0, adopt=True) if restore else dict(issued=0))
 
-    def phrase(self):
-        """The 12 words, for the one who asks for them on purpose (the web page shows them only on request)."""
-        return self.store.seed()['phrase']
+    def check_words(self, typed):
+        """Whether typed, {position (from 0): word}, are those words of this wallet: three, say, to confirm a spend."""
+        words = self._words or ()
+        return bool(typed) and all(0 <= k < len(words) and hmac.compare_digest(bip39.normalize(str(w)).encode(),
+                                                                              words[k].encode())
+                                   for k, w in typed.items())
 
     def unsettled(self, s=None):
         """The vaults whose spend this copy signed but the chain does not hold firmly yet, as two lists of indexes:
@@ -113,8 +147,8 @@ class Wallet:
         return signed, waiting
 
     def forget(self):
-        """Take this wallet off this machine: its spend records, its state and, last, its words. The coins stay on the
-        chain and come back with the words. Refused while a spend is signed and not sent, or sent and not confirmed
+        """Take this wallet off this machine: its spend records, its state and, last, wallet.json. The coins stay on
+        the chain and come back with the words. Refused while a spend is signed and not sent, or sent and not confirmed
         (unsettled): no restore could know about it, and its vault would be signed a second time, which shows more of
         its secrets."""
         signed, waiting = self.unsettled()
@@ -128,7 +162,7 @@ class Wallet:
         self.clean_jobs()                   # job files a dead signing left: they hold a vault's secrets
         self.store.update_state(lambda st: st.update(adopt=True))      # a crash from here on leaves a wallet that
         self.store.wipe()                                               # adopts the chain's spends again
-        self._seed, self._locks, self.last = None, {}, None
+        self._seed, self._words, self._locks, self.last = None, None, {}, None
 
     def _settled_everywhere(self):
         """Every server asked before signing (chain.witnesses) must show each spend this copy signed with the
@@ -160,6 +194,8 @@ class Wallet:
 
     def lock(self, i):
         if i not in self._locks:
+            if self._seed is None:
+                raise WalletError('the wallet is not open: this needs its 12 words')
             self._locks[i] = derive.vault(self._seed, self.network, i)
         return self._locks[i]
 

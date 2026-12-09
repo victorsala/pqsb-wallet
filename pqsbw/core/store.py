@@ -1,15 +1,17 @@
 """Where a wallet lives. FileStore is one folder, in the format tests/test_format.py fixes: a folder written by an
-earlier version (tests/wallet_format) is read, and written back the same, byte for byte.
+earlier version (tests/wallet_format/<version>) is read, and written back the same, byte for byte.
 
 Files, in the folder (700), every one written 600:
-    seed.json        the 12 words and the network (a prototype: plain, not encrypted)
+    wallet.json      the network, the first block to read, and a check of the 12 words (a hash, not the words)
+    seed.json        up to 0.8.9 only: the 12 words, in clear. Erased once they are typed right (pqsbw/wallet.py)
     state.json       how many addresses have been handed out ('issued'); nothing secret
     state.lock       held while state.json changes
     vaults/<i>.json  the spend of vault i, written before it is shown: a vault is signed once, ever
     vaults/<i>.lock  held while vault i signs
     vaults/<i>.jobs/ the solver's job files while vault i signs (they hold its secrets): removed after, and on opening
 
-Nothing else is kept: the vaults come back from the words, and their coins from the chain.
+The 12 words are not kept: whoever uses the wallet types them. The vaults come back from them, and their coins from
+the chain.
 """
 import contextlib
 import fcntl
@@ -19,7 +21,7 @@ import tempfile
 
 from .errors import WalletError
 
-SEED, STATE = 'seed.json', 'state.json'
+WALLET, SEED, STATE = 'wallet.json', 'seed.json', 'state.json'
 
 
 def write_private(path, text, new=False):
@@ -40,7 +42,12 @@ def write_private(path, text, new=False):
     finally:
         if os.path.lexists(tmp):
             os.unlink(tmp)
-    dfd = os.open(os.path.dirname(path), os.O_RDONLY)
+    fsync_dir(os.path.dirname(path))
+
+
+def fsync_dir(path):
+    """What a folder holds, on the disk: a file written, linked or erased in it stays so after a crash."""
+    dfd = os.open(path, os.O_RDONLY)
     try:
         os.fsync(dfd)
     finally:
@@ -77,23 +84,38 @@ class FileStore:
     def _p(self, *parts):
         return os.path.join(self.path, *parts)
 
-    # ------------------------------------------------------------ the words
+    # ------------------------------------------------------------ the wallet
     def exists(self):
-        return os.path.exists(self._p(SEED))
+        return os.path.exists(self._p(WALLET)) or os.path.exists(self._p(SEED))
+
+    def public(self):
+        """What wallet.json holds (scheme, network, birth, created, check), or None."""
+        return read_json(self._p(WALLET))
 
     def seed(self):
-        """What seed.json holds (scheme, network, phrase, birth, created, and passphrase if there is one), or None."""
+        """What the seed.json of 0.8.9 or before holds (scheme, network, phrase, birth, created), or None."""
         return read_json(self._p(SEED))
 
-    def create(self, seed, state):
-        """A new wallet: the folder (700) and its vaults folder, the words (never over others) and the first state.
-        Refused over the spends of another wallet."""
+    def create(self, public, state):
+        """A new wallet: the folder (700) and its vaults folder, wallet.json (never over another wallet) and the first
+        state. Refused over the spends of another wallet."""
         os.makedirs(self._p('vaults'), mode=0o700, exist_ok=True)
         os.chmod(self.path, 0o700)
         if any(n.endswith('.json') for n in os.listdir(self._p('vaults'))):
             raise WalletError(f'{self.path}/vaults holds the spends of another wallet')
-        write_private(self._p(SEED), json.dumps(seed, indent=1) + '\n', new=True)
+        if os.path.lexists(self._p(SEED)):
+            raise WalletError(f'{self._p(SEED)} is already there')
+        write_private(self._p(WALLET), json.dumps(public, indent=1) + '\n', new=True)
         write_private(self._p(STATE), json.dumps(state) + '\n')
+
+    def migrate(self, public):
+        """From 0.8.9 or before: wallet.json in the place of seed.json, which is then erased (the words leave the disk).
+        A crash between the two leaves both, and the next opening erases seed.json."""
+        if not os.path.lexists(self._p(WALLET)):
+            write_private(self._p(WALLET), json.dumps(public, indent=1) + '\n', new=True)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(self._p(SEED))
+        fsync_dir(self.path)
 
     # ------------------------------------------------------------ the state
     def state(self):
@@ -170,11 +192,12 @@ class FileStore:
 
     # ------------------------------------------------------------ the end
     def wipe(self):
-        """Every file of the wallet, the words last: a crash before leaves a wallet that works."""
+        """Every file of the wallet, wallet.json last: a crash before leaves a wallet that opens."""
         vaults = self._p('vaults')
         for name in os.listdir(vaults):
             if name.endswith(('.json', '.lock')):
                 os.unlink(os.path.join(vaults, name))
-        for name in (STATE, 'state.lock', SEED):
+        for name in (STATE, 'state.lock', SEED, WALLET):
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(self._p(name))
+        fsync_dir(self.path)

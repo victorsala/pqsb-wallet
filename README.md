@@ -12,7 +12,7 @@ Because it uses SegWit PQSB (`p2wsh-tags`, level 80), its spends fit the standar
 
 [Català](README.ca.md)
 
-> **Experimental & not audited. Put in only what you can afford to lose.** Nobody has reviewed this code—nor the PQSB design and implementation it builds on—and the 12 words are stored in cleartext on the machine running it. Mainnet is enabled so you can test with real bitcoin (small amounts only). Try it on signet first, where coins are free.
+> **Experimental & not audited. Put in only what you can afford to lose.** Nobody has reviewed this code—nor the PQSB design and implementation it builds on. The 12 words are not stored: you type them to open the wallet, and the page holds them in memory while it is open, so the machine running it and the browser you type them in must be ones you trust. Mainnet is enabled so you can test with real bitcoin (small amounts only). Try it on signet first, where coins are free.
 
 ## Screenshots
 
@@ -29,6 +29,7 @@ A wallet on signet.
 ## What it does
 
 - **Familiar 12-word backup.** One standard BIP39 phrase deterministically generates thousands of post-quantum vaults through a frozen, test-vectored derivation (`pqsb-wallet/v1`, see [docs/DERIVATION.md](docs/DERIVATION.md)). The derivation is this project's own: other wallets will not find these vaults.
+- **The words stay with you.** They are not stored: you type them to open the wallet, in each browser on its own, and three of them to sign a spend. The page forgets them after 30 minutes unused, on Lock or log out, and when it restarts.
 - **Restore from the words, nothing to download.** Balances, history and past spends are rebuilt from the chain, through an Esplora server (by default mempool.space on signet, Blockstream on mainnet) or your own Bitcoin Core node. Your 12 words are all you need.
 - **One spend per vault, enforced.** A PQSB vault can be signed only once: a second signature would reveal more of its secrets. A spend pays your recipients and sends the change to a fresh vault. The wallet records every spend before showing it, and refuses to sign any vault twice.
 - **Verified before broadcast.** Every transaction is checked against PQSB's script model, Bitcoin Core's consensus library and the P2WSH relay rules before the wallet even saves it. Before signing, every chain server it uses must agree that the coin is there, confirmed and unspent.
@@ -151,6 +152,7 @@ The page has no TLS: keep it on localhost or behind a tunnel, never open on a ne
 | command | what it does |
 |---|---|
 | `init` / `init --restore` | new words, or yours, read without echo |
+| (every command that needs a vault) | asks for the 12 words, without echo, or reads them as a line from a pipe; `hex` and `broadcast` do not need them |
 | `scan [--deep]` | every vault, its status and the totals; `--deep` looks 100 vaults past the last one used |
 | `receive [--new]` | an address to be paid at |
 | `show N` | the movements of vault N |
@@ -178,16 +180,20 @@ The page has no TLS: keep it on localhost or behind a tunnel, never open on a ne
 
 ## What it keeps on disk
 
-In `$PQSBW_DATA/<network>/` (mode 700, every file 600): `seed.json` (the words, **in clear**), `state.json` (how many
-addresses were given) and `vaults/N.json` (the signed spend of vault N, written before it is shown). In `$PQSBW_DATA/`
+In `$PQSBW_DATA/<network>/` (mode 700, every file 600): `wallet.json` (the network, the first block to read and a
+check of the words: a hash, not the words), `state.json` (how many addresses were given) and `vaults/N.json` (the
+signed spend of vault N, written before it is shown). The words themselves are kept nowhere: they are typed to open the
+wallet. A folder of 0.8.9 or before has `seed.json`, the words in clear, instead of `wallet.json`: the first time its
+words are typed right, `wallet.json` takes its place and `seed.json` is erased (the page shows them once more before,
+if you ask). In `$PQSBW_DATA/`
 itself, `web-url.txt`: the page's next address with its token (each one works once). With the words alone the coins and the history come back; `vaults/*.json` only
 matters for a spend signed and not yet confirmed. Never put back an old copy of this folder: restore from the words,
 once every spend is confirmed. That is also why closing the wallet waits for them.
 
 ## Limits
 
-- Not audited, on mainnet too. Before more than small amounts: the words out of plain files, a review of the
-  derivation and of the wallet, and spending vaults that were paid twice.
+- Not audited, on mainnet too. Before more than small amounts: a review of the derivation and of the wallet, and
+  spending vaults that were paid twice.
 - One coin per vault, and one spend per vault: PQSB's design, not a shortcut.
 - A fee of at least 1 sat/vB: a vault cannot be signed again with a higher fee.
 - No new address while the last 19 given are unpaid: a wallet restored from its words looks 20 vaults past the last

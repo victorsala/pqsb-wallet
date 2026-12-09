@@ -19,13 +19,13 @@ ticked.
 | `pqsbw/bip39.py` | the 12 words, their checksum, the seed |
 | `pqsbw/derive.py` | vault `n` from the seed (`docs/DERIVATION.md`); frozen |
 | `pqsbw/wallet.py` | vaults, statuses, totals, history, receiving, planning and signing a spend, restoring, closing |
-| `pqsbw/core/store.py` | where a wallet lives: `FileStore`, its folder (the words, the state, a record a spend, the locks, the solver's job files), and `write_private` for any file only its owner may read |
+| `pqsbw/core/store.py` | where a wallet lives: `FileStore`, its folder (`wallet.json` with a check of the words but not the words, the state, a record a spend, the locks, the solver's job files, and the migration from the `seed.json` of 0.8.9), and `write_private` for any file only its owner may read |
 | `pqsbw/core/errors.py` | `WalletError`, what the wallet refuses |
 | `pqsbw/chain.py` | where the wallet reads the chain: `Esplora` (the default on signet, with `Failover` to a backup) or `Bitcoind`; `connect()` picks a wallet's |
 | `tests/esplora_fake.py` | an Esplora server over the regtest node, so the tests run the wallet against both sources |
 | `pqsbw/web.py` | the page: `Site` (port, hosts, the token's file, the sessions) serves one `App` a network (its wallet and node); `pqsbw/style.css` its only style sheet; `pqsbw/i18n.py` the Catalan of every text, and amounts in sats or BTC |
 | `pqsbw/__main__.py` | the command line (`python3 -m pqsbw --help`) |
-| `tests/` | `test_derive` (derivation and its frozen vectors), `test_format` (the files of a wallet folder, against `tests/wallet_format`), `test_regtest` (the whole wallet), `test_web` (the page) |
+| `tests/` | `test_derive` (derivation and its frozen vectors), `test_format` (the files of a wallet folder, against `tests/wallet_format/<version>`, and the migration of 0.8.8), `test_regtest` (the whole wallet), `test_web` (the page) |
 | `tools/` | `regtest.sh` and `signet.sh`: a node for the wallet, started, stopped and spoken to (`cli`) |
 | `docker/` | the container image and a compose file: a signet node and the wallet |
 
@@ -34,23 +34,25 @@ ticked.
 ```bash
 tools/regtest.sh start             # a private regtest node with a faucet wallet
 python3 -m tests.test_derive
-python3 -m tests.test_format       # no node: a wallet folder of 0.8.8, read and written back byte for byte
+python3 -m tests.test_format       # no node: wallet folders of 0.8.8 and 0.9.0, read, migrated, written back
 python3 -m tests.test_regtest      # 1 to 2 minutes: real spends, solved by PQSB's solver
 python3 -m tests.test_web
 ```
 
 The tests make new wallets in temporary folders and never touch a wallet in use. Every change of behaviour gets a
-test in `test_regtest` (the wallet) or `test_web` (the page).
+test in `test_regtest` (the wallet) or `test_web` (the page). In the container: `docker compose run --rm wallet test`.
 
 The files of a wallet folder hold real wallets: their format does not change without a migration and its test.
-`tests/wallet_format` is never edited (a new format gets a new example folder), and `test_format` passes as it is.
-That folder holds BIP39's public test words: never pay to them, nor use fixed words in anything that funds or spends
-on a chain (a wallet with the same words would have its vaults spent); new words (`bip39.new_phrase()`) instead. In the container: `docker compose run --rm wallet test`.
+`tests/wallet_format/<version>` is never edited (a new format gets a new folder), and `test_format` keeps reading
+every one. Those folders hold BIP39's public test words: never pay to them, nor use fixed words in anything that funds
+or spends on a chain (a wallet with the same words would have its vaults spent); new words (`bip39.new_phrase()`).
 
 ## Rules for agents
 
-- Never print, log or paste the contents of `seed.json`, of a `lock.json`, or of `web-url.txt` (its token), nor the
-  words of any wallet, not even a test one (BIP39's public test words of `tests/wallet_format` aside). Never ask a user for their words or keys.
+- Never print, log or paste the contents of a `seed.json` (0.8.9 or before), of a `lock.json`, or of `web-url.txt`
+  (its token), nor the words of any wallet, not even a test one (BIP39's public test words of `tests/wallet_format`
+  aside). Never ask a user for their words or keys, and never write the words anywhere: they live in the memory of
+  what opened the wallet, and nowhere else.
 - Never close ("Close the wallet") or delete a wallet that is in use. Try things on a temporary folder, as the tests do.
 - If something does not match this guide or a test fails, stop and say so: do not work around it.
 
@@ -66,15 +68,19 @@ on a chain (a wallet with the same words would have its vaults spent); new words
   memory, that ends after `SESSION_IDLE` unused, on logging out or on a restart; its cookie (named by port:
   `pqsbw_<port>`) under a name of its own, `pqsbw.localhost`, so that the services opened as 127.0.0.1 or localhost
   do not get it (cookies know no ports: a program on another port under this name would); the Host header
-  against the configured hosts, the Origin of every POST, a CSRF field. `Referrer-Policy: same-origin` is needed: with `no-referrer`
+  against the configured hosts, the Origin of every POST, a CSRF field. The 12 words, typed to open a wallet, live only
+  in the `Session` that typed them (`Site.keep`): another browser types them too. They are forgotten after
+  `WORDS_IDLE` unused (`Site._expire`, and `Server.service_actions` when no request comes), on Lock, log out, Close
+  and a restart. A spend is signed only with three of them typed back, as Close asks (`Handler._three`). `Referrer-Policy: same-origin` is needed: with `no-referrer`
   browsers send `Origin: null` and the forms fail. Everything written into the HTML goes through `e()`. No inline
   `style=` either: the CSP blocks it, so a class in `style.css`.
 - **A GET changes nothing.** It shows; a POST (with its CSRF field) acts. One exception, on purpose: `GET /?t=…`
   spends the token and opens a session (a link must open the page). Receive shows an address already handed
   out, and only "New address" hands one out: a browser that loads links ahead must not use up addresses.
 - **The page listens on this machine only** (`web.serve` refuses another `listen` without `allow_remote`): it is
-  plain HTTP, and its cookie shows the words.
-- **Private files** are written with `_write_private` (atomic, mode 600), in folders of mode 700.
+  plain HTTP: its cookie, and the words typed in it, would cross the network in clear.
+- **Private files** are written with `write_private` (`pqsbw/core/store.py`: atomic, mode 600), in folders of mode
+  700.
 - **Nothing from PQSB's explorer.** Espresso's licence leaves `explorer/`, `qsb2/scan.py`, `qsb2/rpc.py` and
   `qsb2/esplora.py` outside the MIT licence, with no licence at all. The wallet must not import, run or ship them.
 
@@ -100,6 +106,9 @@ on a chain (a wallet with the same words would have its vaults spent); new words
   and `web.stop_signing` runs on SIGTERM. Keep both.
 - **The derivation `pqsb-wallet/v1` never changes.** `tests/vectors.json` freezes it; a change that breaks the
   vectors is a new scheme, not a fix. It does not use BIP32, so other wallets do not see these vaults.
+- **The words are on no disk.** `wallet.json` holds a check of them (`wallet.words_check`), so that other words are
+  refused; without them a `Wallet` reads its files and refuses whatever needs a vault. A folder of 0.8.9 or before is
+  migrated the first time its words are typed right (`FileStore.migrate`: `wallet.json`, then `seed.json` erased).
 - **One coin per vault.** A vault paid twice shows "Paid twice" and this version does not spend it.
 - **A fee of at least 1 sat/vB**, even where Bitcoin Core would relay less: a vault cannot be signed again with a
   higher fee.
@@ -113,7 +122,7 @@ on a chain (a wallet with the same words would have its vaults spent); new words
 
 - **Reading the chain:** `history()` waits for the block filter index to reach the tip, and reads again if a block
   arrives meanwhile. Without that, tests fail now and then right after mining.
-- **Pruned nodes:** the wallet reads from its birth block (`birth` in `seed.json`). On import, the first block cannot
+- **Pruned nodes:** the wallet reads from its birth block (`birth` in `wallet.json`). On import, the first block cannot
   be older than the oldest the node keeps.
 - **Restoring:** the first scan after importing the words takes every spend already on the chain as the wallet's own
   (`adopt` in `state.json` until then), because only the words can sign a vault. Later, a spend this copy did not

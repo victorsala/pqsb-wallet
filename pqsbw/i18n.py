@@ -196,10 +196,14 @@ CA = {
     'bitcoins, with 8 decimals': 'bitcoins, amb 8 decimals',
     'Preferences saved.': 'Preferències desades.',
     'Wallet': 'Cartera',
-    'Close the wallet: it erases the 12 words and the records from this server, once you show you have the words. The '
-    'money stays on the chain.':
-        "Tancar la cartera esborra d'aquest servidor les 12 paraules i els registres, un cop demostres que tens les "
-        "paraules. Els diners es queden a la cadena.",
+    'Close the wallet: it erases it from this server (the records of its spends), once you show you have the words. '
+    'The money stays on the chain.':
+        "Tancar la cartera l'esborra d'aquest servidor (els registres de les seves despeses), un cop demostres que "
+        "tens les paraules. Els diners es queden a la cadena.",
+    'Lock it: this browser forgets the 12 words, and asks for them again. It also happens after 30 minutes unused.':
+        "Bloqueja-la: aquest navegador n'oblida les 12 paraules, i te les torna a demanar. També passa sol després de "
+        "30 minuts sense fer-la servir.",
+    'Lock the wallet': 'Bloqueja la cartera',
     'Each network has its own wallet and its own words.': 'Cada xarxa té la seva cartera i les seves paraules.',
     'Language': 'Idioma',
     'Unit': 'Unitat',
@@ -300,10 +304,10 @@ CA = {
         "la cartera està ocupada (signant?): torna-ho a provar d'aquí a una estona",
     'QR code of the address': "codi QR de l'adreça",
     # no wallet
-    'Wallet closed: the words and the records were erased from this server. The money stays on the chain and comes '
-    'back if you import the words.':
-        "Cartera tancada: les paraules i els registres s'han esborrat d'aquest servidor. Els diners continuen a la "
-        "cadena i tornen si importes les paraules.",
+    'Wallet closed: it was erased from this server. The money stays on the chain and comes back if you import the '
+    'words.':
+        "Cartera tancada: s'ha esborrat d'aquest servidor. Els diners continuen a la cadena i tornen si n'importes les "
+        "paraules.",
     'No wallet': 'Cap cartera',
     'The node is still syncing: block {h} of {all}. Wait for it before you make or import a wallet.':
         "El node encara s'està sincronitzant: bloc {h} de {all}. Espera't abans de crear o importar una cartera.",
@@ -329,8 +333,8 @@ CA = {
         'bitcoin de veritat, amb una cartera que ningú no ha auditat: només el que et puguis permetre perdre',
     'Real bitcoin. This wallet has not been audited: put in it only what you can afford to lose.':
         'Bitcoin de veritat. Aquesta cartera no està auditada: posa-hi només el que et puguis permetre perdre.',
-    'I understand: this wallet has not been audited, its words are kept on this server, and I can lose what I put in it.':
-        'Ho entenc: aquesta cartera no està auditada, les paraules es guarden en aquest servidor, i puc perdre el que hi posi.',
+    'I understand: this wallet has not been audited, and I can lose what I put in it.':
+        'Ho entenc: aquesta cartera no està auditada, i puc perdre el que hi posi.',
     'Tick the box first: this wallet has not been audited.': 'Primer marca la casella: aquesta cartera no està auditada.',
     'Spending this vault will cost about {fee} at today’s {rate} sat/vB ({vb} vB): receive well above that, or the fee takes most of it.':
         "Gastar aquest vault costarà uns {fee} a {rate} sat/vB, el preu d'avui ({vb} vB): rep-hi força més, o la comissió se'n quedarà la major part.",
@@ -340,6 +344,8 @@ CA = {
     'the money, and without them it cannot be recovered.':
         "<b>1. Apunta les 12 paraules</b> a mà, en ordre, i guarda-les fora de l'ordinador. Qui les tingui té els "
         "diners, i sense elles no es poden recuperar.",
+    'This server does not keep them: you will type them to open the wallet.':
+        'Aquest servidor no les guarda: les escriuràs per obrir la cartera.',
     'I have written them down': 'Ja les he apuntades',
     'Other words': 'Unes altres paraules',
     'A word is not the right one. Look at them again.': 'Alguna paraula no és la que toca. Mira-les un altre cop.',
@@ -370,10 +376,10 @@ CA = {
         "Encara no es pot tancar: la despesa del vault {links} s'ha emès però encara no té {conf}. Si sortís del mempool "
         "després de tancar, una restauració veuria el vault sense gastar, i es podria signar una segona vegada. Torna "
         "quan estigui confirmada.",
-    'It erases from this server the 12 words and the records of the spends. The money does not move: it is on the '
-    'chain, and all of it comes back if you import the words.':
-        "Esborra d'aquest servidor les 12 paraules i els registres de les despeses. Els diners no es mouen: són a la "
-        "cadena, i tornen tots si importes les paraules.",
+    'It erases this wallet from this server: the records of its spends. The money does not move: it is on the chain, '
+    'and all of it comes back if you import the words.':
+        "Esborra aquesta cartera d'aquest servidor: els registres de les seves despeses. Els diners no es mouen: són a "
+        "la cadena, i tornen tots si n'importes les paraules.",
     'Without the words you can never get it back. To confirm you have them, type three.':
         'Sense les paraules no els podràs recuperar mai. Per confirmar que les tens, escriu-ne tres.',
     'Erase the wallet from this server': "Esborra la cartera d'aquest servidor",
@@ -381,6 +387,23 @@ CA = {
     'A word is not the right one: nothing was erased.': "Alguna paraula no és la que toca: no s'ha esborrat res.",
     'Write them down by hand, in order, and keep them away from the computer. Whoever has them has the money.':
         "Apunta-les a mà, en ordre, i guarda-les fora de l'ordinador. Qui les tingui té els diners.",
+    # opening the wallet with its words
+    'Open the wallet': 'Obre la cartera',
+    'Type its 12 words. This server does not keep them: it holds them in memory while this browser uses the wallet, '
+    'and forgets them after 30 minutes unused, when you lock it or log out, and when the server restarts.':
+        "Escriu-ne les 12 paraules. Aquest servidor no les guarda: les té a la memòria mentre aquest navegador fa "
+        "servir la cartera, i les oblida després de 30 minuts sense fer-la servir, quan la bloqueges o tanques la "
+        "sessió, i quan el servidor es reinicia.",
+    'This wallet comes from an earlier version, which kept its 12 words on this server. Once you type them here, that '
+    'copy is erased: from then on only you have them.':
+        "Aquesta cartera ve d'una versió anterior, que en guardava les 12 paraules en aquest servidor. Quan les "
+        "escriguis aquí, aquesta còpia s'esborrarà: a partir d'aleshores només les tindràs tu.",
+    'Open': 'Obre',
+    'those are not the 12 words of this wallet': "aquestes no són les 12 paraules d'aquesta cartera",
+    'Wallet locked: this browser forgot its words.': "Cartera bloquejada: aquest navegador n'ha oblidat les paraules.",
+    'Lock': 'Bloqueja',
+    'To sign, type these three of your 12 words.': 'Per signar, escriu aquestes tres de les teves 12 paraules.',
+    'A word is not the right one: nothing was signed.': "Alguna paraula no és la que toca: no s'ha signat res.",
     # home
     'Wallet created. You can receive now.': 'Cartera creada. Ja pots rebre.',
     'Wallet restored from the words: the vaults, the balances and the spends come from the chain.':
