@@ -1,5 +1,14 @@
 # Changes
 
+## 0.8.9
+
+- The files of a wallet are read and written in one place, `pqsbw/core/store.py` (`FileStore`): the words, the
+  state, the record of each spend (written once, before it is shown), the locks and the solver's job files. Nothing
+  changes on the disk.
+- `tests/test_format.py`: a regtest wallet folder written by 0.8.8 (`tests/wallet_format`, BIP39's public test
+  words) must be read, and written back the same, byte for byte. `test_regtest` checks that new files keep the
+  same keys, in the same order.
+
 ## 0.8.8
 
 - "Sign and send": when sending fails because the chain source does not answer, the page still says the spend is

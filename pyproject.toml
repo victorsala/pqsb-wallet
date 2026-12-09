@@ -20,7 +20,7 @@ qr = ["qrcode"]
 pqsbw = "pqsbw.__main__:main"
 
 [tool.setuptools]
-packages = ["pqsbw"]
+packages = ["pqsbw", "pqsbw.core"]
 
 [tool.setuptools.package-data]
 pqsbw = ["style.css", "english.txt"]

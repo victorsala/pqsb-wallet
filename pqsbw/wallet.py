@@ -1,26 +1,19 @@
 """The wallet: vaults from 12 words, their coins from the chain, and one spend per vault.
 
-Files, in the data directory (700), every one written 600:
-    seed.json        the 12 words and the network (a prototype: plain, not encrypted)
-    state.json       how many addresses have been handed out ('issued'); nothing secret
-    vaults/<i>.json  the spend of vault i, written before it is shown: a vault is signed once, ever
-    vaults/<i>.lock  held while vault i signs
-    vaults/<i>.jobs/ the solver's job files while vault i signs (they hold its secrets): removed after, and on opening
-
-Nothing else is kept: the vaults come back from the words, and their coins from the chain.
+Its files, in its data directory, are those of pqsbw/core/store.py (FileStore): the words, the state, and the record
+of each spend, written before it is shown.
 """
 import contextlib
-import fcntl
 import hashlib
 import json
 import math
-import os
 import struct
-import tempfile
 import time
 
 from . import bip39, derive
 from .chain import ChainError, sources, witnesses
+from .core.errors import WalletError
+from .core.store import FileStore
 
 from .config import NETWORKS, qsb2_network
 from qsb2 import check, model, p2wsh_tags, solver           # noqa: E402  (pqsbw puts PQSB on the path)
@@ -35,10 +28,6 @@ LEAST_RATE = 1                  # sat/vB: change that could not pay its own spen
 HIGH_FEE_SHARE = 0.25       # a fee above a quarter of what leaves the wallet,
 HIGH_FEE_TIMES = 10         # a rate above ten times the chain source's estimate,
 HIGH_FEE_RATE = 100         # or above 100 sat/vB is signed only with a yes to it on purpose
-
-
-class WalletError(Exception):
-    pass
 
 
 class Unpaid(WalletError):
@@ -67,42 +56,11 @@ def paid(rec):
     return sum(p['amount'] for p in payments_of(rec))
 
 
-def _write_private(path, text, new=False):
-    """Write a file only its owner can read, all at once: a crash leaves the old file or the new one, never half."""
-    if new and os.path.lexists(path):
-        raise WalletError(f'{path} is already there')
-    fd, tmp = tempfile.mkstemp(prefix='.pqsbw-', dir=os.path.dirname(path))
-    try:
-        with os.fdopen(fd, 'w') as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        if new:
-            os.link(tmp, path)                  # fails if another writer got there first
-        else:
-            os.replace(tmp, path)
-    finally:
-        if os.path.lexists(tmp):
-            os.unlink(tmp)
-    dfd = os.open(os.path.dirname(path), os.O_RDONLY)
-    try:
-        os.fsync(dfd)
-    finally:
-        os.close(dfd)
-
-
-def _read_json(path, default=None):
-    try:
-        with open(path) as f:
-            return json.load(f)
-    except FileNotFoundError:
-        return default
-
-
 class Wallet:
     def __init__(self, datadir, node):
         self.dir, self.node = datadir, node
-        d = _read_json(os.path.join(datadir, 'seed.json'))
+        self.store = FileStore(datadir)
+        d = self.store.seed()
         if not d:
             raise WalletError(f'no wallet in {datadir}: run init first')
         if d.get('scheme') != derive.SCHEME:
@@ -126,20 +84,14 @@ class Wallet:
             raise WalletError(f'this version runs on {", ".join(NETWORKS)} only, not {network}')
         phrase = bip39.normalize(phrase)
         bip39.check(phrase)
-        os.makedirs(os.path.join(datadir, 'vaults'), mode=0o700, exist_ok=True)
-        os.chmod(datadir, 0o700)
-        if any(n.endswith('.json') for n in os.listdir(os.path.join(datadir, 'vaults'))):
-            raise WalletError(f'{datadir}/vaults holds the spends of another wallet')
         d = dict(scheme=derive.SCHEME, network=network, phrase=phrase, birth=int(birth), created=int(time.time()))
         if passphrase:
             d['passphrase'] = passphrase
-        _write_private(os.path.join(datadir, 'seed.json'), json.dumps(d, indent=1) + '\n', new=True)
-        st = dict(issued=0, adopt=True) if restore else dict(issued=0)
-        _write_private(os.path.join(datadir, 'state.json'), json.dumps(st) + '\n')
+        FileStore(datadir).create(d, dict(issued=0, adopt=True) if restore else dict(issued=0))
 
     def phrase(self):
         """The 12 words, for the one who asks for them on purpose (the web page shows them only on request)."""
-        return _read_json(os.path.join(self.dir, 'seed.json'))['phrase']
+        return self.store.seed()['phrase']
 
     def unsettled(self, s=None):
         """The vaults whose spend this copy signed but the chain does not hold firmly yet, as two lists of indexes:
@@ -174,17 +126,8 @@ class Wallet:
                               ': vault ' + ', '.join(map(str, waiting)))
         self._settled_everywhere()
         self.clean_jobs()                   # job files a dead signing left: they hold a vault's secrets
-        with self._flock(os.path.join(self.dir, 'state.lock'), wait=True):   # a crash from here on leaves a wallet
-            st = self._state()                                                # that adopts the chain's spends again
-            st['adopt'] = True
-            _write_private(os.path.join(self.dir, 'state.json'), json.dumps(st) + '\n')
-        vaults = os.path.join(self.dir, 'vaults')
-        for name in os.listdir(vaults):
-            if name.endswith(('.json', '.lock')):
-                os.unlink(os.path.join(vaults, name))
-        for name in ('state.json', 'state.lock', 'seed.json'):     # the words last: a crash before leaves a wallet that works
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(os.path.join(self.dir, name))
+        self.store.update_state(lambda st: st.update(adopt=True))      # a crash from here on leaves a wallet that
+        self.store.wipe()                                               # adopts the chain's spends again
         self._seed, self._locks, self.last = None, {}, None
 
     def _settled_everywhere(self):
@@ -211,25 +154,9 @@ class Wallet:
 
     # ------------------------------------------------------------ vaults
     def clean_jobs(self, force=False):
-        """Remove the solver's job files that a signing left behind when its process died: they hold the secrets of
-        their vault. Only those of vaults no one is signing now (their lock is free), and with force those this process
-        signs too: it is stopping. Another process's signing keeps its files."""
-        vaults = os.path.join(self.dir, 'vaults')
-        for name in os.listdir(vaults) if os.path.isdir(vaults) else ():
-            d = os.path.join(vaults, name)
-            if not name.endswith('.jobs') or not name[:-5].isdigit() or not os.path.isdir(d):
-                continue
-            try:
-                ours = force and int(name[:-5]) in self._signing
-                with contextlib.nullcontext() if ours else self._flock(os.path.join(vaults, f'{name[:-5]}.lock')):
-                    for f in os.scandir(d):
-                        if f.name.endswith('.qsbjob') and f.is_file(follow_symlinks=False):
-                            with contextlib.suppress(FileNotFoundError):
-                                os.unlink(f.path)
-                    with contextlib.suppress(OSError):
-                        os.rmdir(d)
-            except WalletError:             # being signed now
-                pass
+        """Remove the solver's job files a dead signing left (FileStore.clean_jobs); with force those this process
+        signs too: it is stopping."""
+        self.store.clean_jobs(set(self._signing) if force else ())
 
     def lock(self, i):
         if i not in self._locks:
@@ -252,50 +179,36 @@ class Wallet:
 
     # ------------------------------------------------------------ state
     def _state(self):
-        return _read_json(os.path.join(self.dir, 'state.json'), dict(issued=0))
+        return self.store.state()
 
     @property
     def issued(self):
         return self._state()['issued']
 
     def _set_issued(self, at_least):
-        with self._flock(os.path.join(self.dir, 'state.lock'), wait=True):
-            st = self._state()
+        def up(st):
             i = st['issued']
             st['issued'] = max(i, at_least)
-            if st['issued'] != i:
-                _write_private(os.path.join(self.dir, 'state.json'), json.dumps(st) + '\n')
-        return i
+            return i
+        return self.store.update_state(up)
 
     def issue(self):
         """Hand out the next vault: never handed out before, never paid and never signed (a wallet restored from its
         words starts at 0 and learns the rest from the chain). Its index."""
+        def take(st):
+            i = st['issued']
+            st['issued'] = i + 1
+            return i
         while True:
-            with self._flock(os.path.join(self.dir, 'state.lock'), wait=True):
-                st = self._state()
-                i = st['issued']
-                st['issued'] = i + 1
-                _write_private(os.path.join(self.dir, 'state.json'), json.dumps(st) + '\n')
+            i = self.store.update_state(take)
             if not self.record(i) and not self._history(i):
                 return i
 
     def record(self, i):
-        try:
-            return _read_json(self._record_path(i))
-        except ValueError:                  # written all at once, so only a failing disk does this
-            raise WalletError(f'{self._record_path(i)} cannot be read (a damaged disk?): the whole wallet stops here, so '
-                              f'that vault {i} is never signed a second time. Fix the disk; or, once every spend of this '
-                              f'wallet is confirmed, import the words into a new folder') from None
-
-    def _record_path(self, i):
-        return os.path.join(self.dir, 'vaults', f'{i}.json')
+        return self.store.record(i)
 
     def _records(self):
-        out = {}
-        for name in os.listdir(os.path.join(self.dir, 'vaults')):
-            if name.endswith('.json') and name[:-5].isdigit():
-                out[int(name[:-5])] = self.record(int(name[:-5]))
-        return out
+        return self.store.records()
 
     @contextlib.contextmanager
     def _signs(self, i):
@@ -304,18 +217,6 @@ class Wallet:
             yield
         finally:
             self._signing.discard(i)
-
-    @contextlib.contextmanager
-    def _flock(self, path, wait=False):
-        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
-            except BlockingIOError:
-                raise WalletError('busy: another signing or another copy of the wallet holds it') from None
-            yield
-        finally:
-            os.close(fd)
 
     # ------------------------------------------------------------ the chain
     def scan(self, deep=False):
@@ -348,10 +249,7 @@ class Wallet:
         return self.last
 
     def _adopted(self):
-        with self._flock(os.path.join(self.dir, 'state.lock'), wait=True):
-            st = self._state()
-            if st.pop('adopt', None):
-                _write_private(os.path.join(self.dir, 'state.json'), json.dumps(st) + '\n')
+        self.store.update_state(lambda st: st.pop('adopt', None))
 
     def _recover(self, coins, records, adopt=False):
         """Rebuild, from the chain, the record of a spend this copy did not sign, and write it to vaults/<i>.json as a
@@ -400,7 +298,7 @@ class Wallet:
                            tries=None, seconds=None, signed=None, broadcast=c.get('spent_time'), recovered=int(time.time()),
                            recovered_by='import' if adopt else 'change')
                 try:
-                    _write_private(self._record_path(i), json.dumps(rec, indent=1) + '\n', new=True)
+                    self.store.add_record(i, rec)
                 except WalletError:                 # another copy wrote it meanwhile: keep that one
                     rec = self.record(i)
                 made[i] = rec
@@ -690,7 +588,7 @@ class Wallet:
         vaults/<i>.json before it is returned; it is not broadcast. expect: the plan_id of the plan that was checked;
         the plan made now must be the same. high_fee_ok: a yes to a high fee (plan's high_fee)."""
         lock = self.lock(i)
-        with self._flock(os.path.join(self.dir, 'vaults', f'{i}.lock')), self._signs(i):
+        with self.store.vault_lock(i), self._signs(i):
             p = self.plan(i, pays, fee_rate)                # again under the lock: nothing signed it meanwhile
             if expect is not None and plan_id(p) != expect:
                 raise WalletError('the spend is not the one you checked: the chain or the fee changed meanwhile. '
@@ -717,8 +615,7 @@ class Wallet:
                 tx.outputs.append((o['amount'], bytes.fromhex(o['script'])))
             if change_vault is not None:
                 tx.outputs.append((p['change'], self.spk(change_vault)))
-            jobs = os.path.join(self.dir, 'vaults', str(i))
-            with solver.signing_jobs(jobs):
+            with solver.signing_jobs(self.store.jobs(i)):
                 path = solver.segwit_solver(lock, log=log)
                 if not path:
                     raise WalletError('no solver built: run solver/build.sh in PQSB')
@@ -738,7 +635,7 @@ class Wallet:
                        payments=pays_rec, to=pays_rec[0]['to'], amount=p['amount'], fee=p['fee'], change=p['change'],
                        change_vault=change_vault, vsize=tx.vsize(), tries=tries, seconds=round(secs, 1),
                        signed=int(time.time()), broadcast=None)
-            _write_private(self._record_path(i), json.dumps(rec, indent=1) + '\n', new=True)
+            self.store.add_record(i, rec)          # on the disk before anyone sees it: signed once, ever
         return rec
 
     def _second_opinion(self, i, coin):
@@ -778,5 +675,5 @@ class Wallet:
                 raise
             txid = rec['txid']
         rec['broadcast'] = int(time.time())
-        _write_private(self._record_path(i), json.dumps(rec, indent=1) + '\n')
+        self.store.update_record(i, rec)
         return txid

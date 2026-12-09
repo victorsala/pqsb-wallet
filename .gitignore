@@ -11,6 +11,10 @@ web-url.txt
 vaults/
 vault-*.json
 lock*.json
+# ...but for the example folder of tests/test_format.py: BIP39's public test words, worth nothing
+!/tests/wallet_format/seed.json
+!/tests/wallet_format/state.json
+!/tests/wallet_format/vaults/
 /config.toml
 .env
 # docker compose's local data

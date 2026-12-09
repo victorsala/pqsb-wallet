@@ -19,11 +19,13 @@ ticked.
 | `pqsbw/bip39.py` | the 12 words, their checksum, the seed |
 | `pqsbw/derive.py` | vault `n` from the seed (`docs/DERIVATION.md`); frozen |
 | `pqsbw/wallet.py` | vaults, statuses, totals, history, receiving, planning and signing a spend, restoring, closing |
+| `pqsbw/core/store.py` | where a wallet lives: `FileStore`, its folder (the words, the state, a record a spend, the locks, the solver's job files), and `write_private` for any file only its owner may read |
+| `pqsbw/core/errors.py` | `WalletError`, what the wallet refuses |
 | `pqsbw/chain.py` | where the wallet reads the chain: `Esplora` (the default on signet, with `Failover` to a backup) or `Bitcoind`; `connect()` picks a wallet's |
 | `tests/esplora_fake.py` | an Esplora server over the regtest node, so the tests run the wallet against both sources |
 | `pqsbw/web.py` | the page: `Site` (port, hosts, the token's file, the sessions) serves one `App` a network (its wallet and node); `pqsbw/style.css` its only style sheet; `pqsbw/i18n.py` the Catalan of every text, and amounts in sats or BTC |
 | `pqsbw/__main__.py` | the command line (`python3 -m pqsbw --help`) |
-| `tests/` | `test_derive` (derivation and its frozen vectors), `test_regtest` (the whole wallet), `test_web` (the page) |
+| `tests/` | `test_derive` (derivation and its frozen vectors), `test_format` (the files of a wallet folder, against `tests/wallet_format`), `test_regtest` (the whole wallet), `test_web` (the page) |
 | `tools/` | `regtest.sh` and `signet.sh`: a node for the wallet, started, stopped and spoken to (`cli`) |
 | `docker/` | the container image and a compose file: a signet node and the wallet |
 
@@ -32,17 +34,23 @@ ticked.
 ```bash
 tools/regtest.sh start             # a private regtest node with a faucet wallet
 python3 -m tests.test_derive
+python3 -m tests.test_format       # no node: a wallet folder of 0.8.8, read and written back byte for byte
 python3 -m tests.test_regtest      # 1 to 2 minutes: real spends, solved by PQSB's solver
 python3 -m tests.test_web
 ```
 
 The tests make new wallets in temporary folders and never touch a wallet in use. Every change of behaviour gets a
-test in `test_regtest` (the wallet) or `test_web` (the page). In the container: `docker compose run --rm wallet test`.
+test in `test_regtest` (the wallet) or `test_web` (the page).
+
+The files of a wallet folder hold real wallets: their format does not change without a migration and its test.
+`tests/wallet_format` is never edited (a new format gets a new example folder), and `test_format` passes as it is.
+That folder holds BIP39's public test words: never pay to them, nor use fixed words in anything that funds or spends
+on a chain (a wallet with the same words would have its vaults spent); new words (`bip39.new_phrase()`) instead. In the container: `docker compose run --rm wallet test`.
 
 ## Rules for agents
 
 - Never print, log or paste the contents of `seed.json`, of a `lock.json`, or of `web-url.txt` (its token), nor the
-  words of any wallet, not even a test one. Never ask a user for their words or keys.
+  words of any wallet, not even a test one (BIP39's public test words of `tests/wallet_format` aside). Never ask a user for their words or keys.
 - Never close ("Close the wallet") or delete a wallet that is in use. Try things on a temporary folder, as the tests do.
 - If something does not match this guide or a test fails, stop and say so: do not work around it.
 

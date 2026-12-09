@@ -8,7 +8,8 @@ import sys
 from . import VERSION, bip39
 from .chain import Bitcoind, ChainError, Esplora, connect, default_source, network_of
 from .config import NETWORKS, TEST_NETWORKS, Config, ConfigError
-from .wallet import (HIGH_FEE_RATE, HIGH_FEE_SHARE, HIGH_FEE_TIMES, Wallet, WalletError, _write_private, payments_of,
+from .core.store import write_private
+from .wallet import (HIGH_FEE_RATE, HIGH_FEE_SHARE, HIGH_FEE_TIMES, Wallet, WalletError, payments_of,
                      plan_id)
 
 
@@ -50,7 +51,7 @@ def cmd_init(a):
     own = ({'chain': 'esplora', 'esplora': a.esplora, 'esplora_mine': a.esplora_mine} if a.esplora else
            dict({k: v for k, v in (('rpc', a.rpc), ('cookie', a.cookie)) if v}, chain='bitcoind') if a.rpc or a.cookie else None)
     if own:
-        _write_private(os.path.join(d, 'config.json'), json.dumps(own) + '\n')
+        write_private(os.path.join(d, 'config.json'), json.dumps(own) + '\n')
     print(f'wallet made in {d} ({a.network}), its coins read from block {birth:,}')
     if a.network not in TEST_NETWORKS:
         print('mainnet: real bitcoin, and this wallet has not been audited. Put in only what you can afford to lose; '
@@ -144,7 +145,7 @@ def cmd_lock_json(a):
     w = _wallet(a)
     if os.path.lexists(a.out):
         sys.exit(f'{a.out} is already there')
-    _write_private(os.path.abspath(a.out), json.dumps(w.lock_json(a.vault), indent=1) + '\n', new=True)
+    write_private(os.path.abspath(a.out), json.dumps(w.lock_json(a.vault), indent=1) + '\n', new=True)
     print(f'{a.out}: vault {a.vault} as a lock.json of PQSB (600). Its contents are secret.')
 
 

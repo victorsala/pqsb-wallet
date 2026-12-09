@@ -40,7 +40,8 @@ from .chain import ChainError
 from .config import BACKUP_ESPLORA, DEFAULT_ESPLORA, TEST_NETWORKS
 from .i18n import (LANGS, UNITS, amount, amount_input, amount_n, count, day_label, lang, num, parse_amount, plural,
                    set_lang, set_unit, short_when, t, unit, unit_code)
-from .wallet import (GAP, HIGH_FEE_TIMES, RESTORE_GAP, SETTLED, Unpaid, Wallet, WalletError, _write_private, payments_of,
+from .core.store import FileStore, write_private
+from .wallet import (GAP, HIGH_FEE_TIMES, RESTORE_GAP, SETTLED, Unpaid, Wallet, WalletError, payments_of,
                      plan_id)
 
 try:
@@ -168,7 +169,7 @@ class App:
 
     def load(self):
         """The wallet of the data directory, or None when it has none (made, imported or taken off from the page)."""
-        if not os.path.exists(os.path.join(self.dir, 'seed.json')):
+        if not FileStore(self.dir).exists():
             return None
         w = Wallet(self.dir, self.node)
         if w.network != self.network:
@@ -219,7 +220,7 @@ def read_url(url_file):
 def write_url(url_file, host):
     """A new address with a new token, written to url_file (600): the token before stops working. Returns it."""
     url = f'http://{host}/?t={secrets.token_urlsafe(24)}'
-    _write_private(url_file, url + '\n')
+    write_private(url_file, url + '\n')
     return url
 
 
@@ -671,7 +672,7 @@ class Handler(BaseHTTPRequestHandler):
         path = os.path.join(a.dir, 'config.json')
         if own:
             os.makedirs(a.dir, mode=0o700, exist_ok=True)
-            _write_private(path, json.dumps(own) + '\n')
+            write_private(path, json.dumps(own) + '\n')
         elif os.path.exists(path):
             os.remove(path)
         a.use(node)

@@ -15,6 +15,7 @@ from pqsbw import bip39
 from pqsbw.chain import Bitcoind, ChainError, Esplora, Failover, _esplora_tx, network_of
 from pqsbw.wallet import GAP, RESTORE_GAP, SETTLED, Unpaid, Wallet, WalletError, plan_id
 from qsb2 import p2wsh_tags
+from tests.test_format import keys, raw
 from qsb2.tx import Input, Tx, parse_tx
 
 node = Bitcoind(os.environ.get('REGTEST_RPC', 'http://127.0.0.1:18443'),
@@ -187,6 +188,8 @@ def main():
         w = Wallet(os.path.join(tmp, 'a'), node)
         assert oct(os.stat(os.path.join(tmp, 'a', 'seed.json')).st_mode & 0o777) == '0o600'
         assert oct(os.stat(os.path.join(tmp, 'a')).st_mode & 0o777) == '0o700'
+        assert list(json.load(open(os.path.join(tmp, 'a', 'seed.json')))) == keys('seed.json')    # the format of 0.8.8
+        assert raw(os.path.join(tmp, 'a'), 'state.json') == b'{"issued": 0}\n'
 
         # receive: a new vault once the last one is paid, the same one while it is not
         i0, a0 = w.receive()
@@ -266,12 +269,15 @@ def main():
         assert [p['amount'] for p in r['payments']] == [30_000, 12_000] and r['amount'] == 42_000, r
         assert r['fee'] >= r['vsize'], r
         assert oct(os.stat(os.path.join(tmp, 'a', 'vaults', '0.json')).st_mode & 0o777) == '0o600'
+        assert raw(os.path.join(tmp, 'a'), 'vaults/0.json') == (json.dumps(r, indent=1) + '\n').encode()
+        assert list(r) == keys('vaults/1.json'), list(r)                 # a spend signed here, as 0.8.8 wrote it
         assert status(w, 0) == 'signed'
         i_free, _ = w.receive()
         assert i_free not in (0, 2), i_free             # never the change of a spend signed but not broadcast
         refused(lambda: w.spend(0, [(to, 1000)]), 'signed already')
         assert w.scan()['history'][0]['state'] == 'signed'
         w.broadcast(0)
+        assert raw(os.path.join(tmp, 'a'), 'vaults/0.json') == (json.dumps(dict(r, broadcast=w.record(0)['broadcast']), indent=1) + '\n').encode()
         assert status(w, 0) == 'outgoing' and status(w, 2) == 'incoming'
         t = w.scan()['total']
         assert t['outgoing'] == 42_000 + r['fee'] and t['incoming_change'] == r['change'], t
@@ -324,6 +330,7 @@ def main():
         assert [(p['to'], p['amount']) for p in rb['payments']] == [(to, 30_000), (to2, 12_000)], rb
         assert (rb['fee'], rb['change'], rb['change_vault'], rb['vsize']) == (r['fee'], r['change'], 2, r['vsize']), rb
         assert oct(os.stat(os.path.join(tmp, 'b', 'vaults', '0.json')).st_mode & 0o777) == '0o600'
+        assert list(rb) == keys('vaults/0.json'), list(rb)               # a spend adopted on import, as 0.8.8 wrote it
         rb1 = b.record(1)                                   # all sent away, no change: still this wallet's
         assert rb1['recovered_by'] == 'import' and rb1['txid'] == r1['txid'], rb1
         assert (rb1['amount'], rb1['fee'], rb1['change'], rb1['change_vault']) == (r1['amount'], r1['fee'], 0, None), rb1
@@ -332,7 +339,7 @@ def main():
         assert key(sb['history']) == key(s['history']), (sb['history'], s['history'])
         ho = next(e for e in sb['history'] if e['txid'] == r['txid'])
         assert (ho['kind'], ho['change'], ho['change_vault']) == ('out', r['change'], 2), ho
-        assert 'adopt' not in json.load(open(os.path.join(tmp, 'b', 'state.json')))
+        assert raw(os.path.join(tmp, 'b'), 'state.json') == (json.dumps(dict(issued=b.issued)) + '\n').encode()
         nxt, _ = b.receive()
         assert nxt == len(sb['vaults']), (nxt, len(sb['vaults']))
         refused(lambda: b.plan(0, [(to, 1000)]), 'signed already')
