@@ -2,6 +2,10 @@
 
 **A simple, post-quantum protected Bitcoin wallet—usable today.** 
 
+[![mempool.space showing a mainnet SegWit PQSB spend with the Post-Quantum label](docs/img/mempool-post-quantum.png)](https://mempool.space/tx/0dd1440905edbc2ad4feadb31aba6fef6d4d218124bcbded6f284192efff8c25)
+
+*A SegWit PQSB spend with two outputs on mainnet, labelled Post-Quantum by mempool.space.*
+
 Every sat comes into a SegWit vault from [PQSB](https://github.com/EspressoSystems/PQSB) (Practical Quantum Safe Bitcoin) by Espresso Systems, rests there and leaves from it, and the change goes to a new vault. Not a single ordinary address.
 
 Because it uses SegWit PQSB (`p2wsh-tags`, level 80), its spends fit the standard P2WSH relay limits: no soft fork is needed, and Bitcoin nodes relay and validate them today, on regtest, signet and mainnet.
