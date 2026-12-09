@@ -486,6 +486,11 @@ class Handler(BaseHTTPRequestHandler):
         a = self.app
         head = (f'<h2 id="chain">{e(t("Chain server"))}</h2><p class="mut">'
                 f'{e(t("It reads the {net} chain from {where}.", net=a.network, where=a.node.describe()))}</p>')
+        asked = [s for s in chain.witnesses(a.node, a.network) if s not in chain.sources(a.node)]
+        if asked:
+            head += (f'<p class="mut">{e(t("A server alone could make up a coin: before signing, the wallet also asks {who} about it.", who=t(" and ").join(chain.public_url(s.url) for s in asked)))}</p>')
+        elif isinstance(a.node, chain.Esplora):
+            head += f'<p class="mut">{e(t("Marked as your own server: the wallet believes it alone.") if a.node.mine else t("This network has no default server to ask too: the wallet believes this one alone."))}</p>'
         if not a.default:
             return head
         own = chain.own_settings(a.dir)
@@ -512,6 +517,10 @@ class Handler(BaseHTTPRequestHandler):
                 + opt('bitcoind', t('Your own Bitcoin Core node'), t('with -blockfilterindex=1, and a user and password (rpcauth)'))
                 + '<div class="card">' + field('esplora', t('Esplora server'), 'url', pick.get('esplora') or (public[:1] or [''])[0],
                                                ' list="esplora-servers"' if public else '') + servers
+                + (f'<label class="agree"><input type="checkbox" name="esplora_mine" value="yes"'
+                   f'{" checked" if pick.get("esplora_mine") in (True, "yes") else ""}> '
+                   f'{e(t("This Esplora server is my own: believe it alone. Otherwise, before signing, the wallet also asks the default servers about the coin."))}</label>'
+                   if public else '')
                 + field('rpc', t('Bitcoin Core: address'), 'url', pick.get('rpc', '')) + field('rpc_user', t('Bitcoin Core: user'), 'text', pick.get('rpc_user', ''))
                 + field('rpc_password', t('Bitcoin Core: password'), 'password')
                 + f'<p class="hint">{e(t("A public server sees the addresses of your vaults and your IP address, and you trust it for what it says is on the chain. Your own node shows nothing to anyone."))}</p></div>'
@@ -525,7 +534,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._redirect('/preferences')
         url = re.compile(r'https?://[^\s<>"]+')
         if kind == 'esplora':
-            own = {'chain': 'esplora', 'esplora': f.get('esplora', '').strip()}
+            own = {'chain': 'esplora', 'esplora': f.get('esplora', '').strip(), 'esplora_mine': f.get('esplora_mine') == 'yes'}
             if not url.fullmatch(own['esplora']):
                 return self.page_prefs(error=t('The Esplora server is an address that starts with https:// (or http://).'), typed=f)
         elif kind == 'bitcoind':
@@ -904,7 +913,7 @@ class Handler(BaseHTTPRequestHandler):
                    f'{e(t("Yes, I want to pay this fee: {fee}.", fee=amount(p["fee"])))}</span></label>')
         else:
             box = ''
-        dropped = (f'<p class="note">{e(t("The change, {x}, would cost more to spend than it holds: it goes to the fee.", x=amount(p["change_to_fee"])))}</p>'
+        dropped = (f'<p class="note">{e(t("The change, {x}, could not pay for its own spend even at 1 sat/vB: it goes to the fee.", x=amount(p["change_to_fee"])))}</p>'
                    if p['change_to_fee'] else '')
         pays = ''.join(f'<div class="item"><span class="ic out">↑</span><span class="t mono">{e(o["to"])}</span>'
                        f'<span class="amt r">{amount_n(o["amount"])}</span><span class="d">{e(t("payment {n}", n=k + 1))}</span></div>'
@@ -916,7 +925,7 @@ class Handler(BaseHTTPRequestHandler):
                 + t('<b>3. Review it.</b> Vault {i} holds {x}:', i=i, x=amount(p['coin']['value'])) + '</p>'
                 f'<div class="list">{pays}{change}'
                 f'<div class="item"><span class="ic out">%</span><span class="t">{e(t("Fee"))}</span><span class="amt r">{amount_n(p["fee"])}</span>'
-                f'<span class="d">{e(t("{r} sat/vB, up to {n} vB", r=num(p["fee_rate"]), n=count(p["most_vsize"])))}</span></div></div>'
+                f'<span class="d">{e(t("{r} sat/vB, up to {n} vB", r=num(p["fee_rate"]), n=count(p["most_vsize"])) if not p["change_to_fee"] else t("{r} sat/vB with the change, {n} vB", r=num(round(p["paid_rate"], 1)), n=count(p["most_vsize"])))}</span></div></div>'
                 f'<div class="hero"><div class="k">{e(t("Leaves the wallet"))}</div><div class="v">{amount_n(p["amount"] + p["fee"])}<small>{unit()}</small></div></div>'
                 f'{dropped}{high}'
                 f'<p class="note">{t("A vault is signed <b>only once</b>. Once signed, this spend is the only one it will have: if you do not send it, the money stays in the vault but you cannot make any other.")}</p>'

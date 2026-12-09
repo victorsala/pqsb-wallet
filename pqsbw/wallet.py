@@ -20,7 +20,7 @@ import tempfile
 import time
 
 from . import bip39, derive
-from .chain import ChainError, sources
+from .chain import ChainError, sources, witnesses
 
 from .config import NETWORKS, qsb2_network
 from qsb2 import check, model, p2wsh_tags, solver           # noqa: E402  (pqsbw puts PQSB on the path)
@@ -31,6 +31,7 @@ RESTORE_GAP = 100           # the same, at the first scan after an import and wh
 CHANGE_VBYTES = 43          # one P2WSH output: 8 bytes of value, 1 of length, 34 of script
 FALLBACK_FEE_RATE = {'regtest': 2.0, 'signet': 1.0}   # sat/vB when a test node has no estimate
 SETTLED = {'mainnet': 6}    # confirmations before a spend counts as done for closing the wallet; 1 on the test networks
+LEAST_RATE = 1                  # sat/vB: change that could not pay its own spend even at this rate goes to the fee
 HIGH_FEE_SHARE = 0.25       # a fee above a quarter of what leaves the wallet,
 HIGH_FEE_TIMES = 10         # a rate above ten times the chain source's estimate,
 HIGH_FEE_RATE = 100         # or above 100 sat/vB is signed only with a yes to it on purpose
@@ -470,9 +471,25 @@ class Wallet:
         return out
 
     def _reserved(self):
-        """The vaults signed, and those waiting for the change of a spend: never handed out again."""
+        """The vaults signed, those waiting for the change of a spend, and those of this wallet a signed spend pays:
+        never handed out again, nor the change of another spend."""
         records = self._records()
-        return set(records) | {r['change_vault'] for r in records.values() if r and r.get('change_vault') is not None}
+        held = set(records) | {r['change_vault'] for r in records.values() if r and r.get('change_vault') is not None}
+        return held | self._paid_vaults([p['to'] for r in records.values() if r for p in r.get('payments') or []])
+
+    def _paid_vaults(self, to):
+        """The vaults of this wallet among the addresses `to` (or 'script:<hex>', as a recovered spend writes one
+        with no address)."""
+        spks = set()
+        for a in to:
+            try:
+                spks.add(bytes.fromhex(a[7:]) if a.startswith('script:') else script_of_address(a, qsb2_network(self.network)))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                pass
+        if not spks:
+            return set()
+        own = self._own_vaults()
+        return {own[s] for s in spks if s in own}
 
     def unpaid(self, reserved=None):
         """How many of the vaults handed out last, in a row, are still empty (never paid, never signed, not waiting
@@ -583,9 +600,11 @@ class Wallet:
         if rest is None:
             fee = math.ceil(rate * (size + CHANGE_VBYTES))
             change = coin['value'] - fixed - fee
-            # change that would cost more to spend, all of it to one address, than it holds goes to the fee (the dust
-            # limit is far lower: an ordinary output is cheap to spend, a vault is not)
-            worth = max(dust(b'\x00\x20' + bytes(32)), math.ceil(rate * self.lock(i).spend_vsize(b'\x00\x20' + bytes(32))))
+            # change that could never pay for its own spend, all of it to one address, not even at the least fee rate,
+            # goes to the fee (the dust limit is far lower: an ordinary output is cheap to spend, a vault is not). More
+            # goes to a new vault, which can wait for lower fees: a high rate today gives none of it away
+            worth = max(dust(b'\x00\x20' + bytes(32)),
+                        math.ceil(LEAST_RATE * self.lock(i).spend_vsize(b'\x00\x20' + bytes(32))))
             if 0 <= change < worth:
                 fee, change, dropped = fee + change, 0, change
         else:
@@ -599,13 +618,15 @@ class Wallet:
         if change < 0:
             raise WalletError(f"the vault holds {coin['value']:,} sats: {fixed:,} plus a fee of {fee:,} is more")
         total = sum(o[2] for o in outs)
+        vsize = size + (CHANGE_VBYTES if change else 0)
+        paid = fee / vsize                                  # the rate paid: more than asked when change went to the fee
         est = self._estimate() if fee_rate else None        # with no rate given, the rate is the estimate
         high = ([('share', fee / (total + fee))] if fee > HIGH_FEE_SHARE * (total + fee) else []) + \
-               ([('rate', HIGH_FEE_RATE)] if rate > HIGH_FEE_RATE else []) + \
-               ([('times', est)] if est and rate > HIGH_FEE_TIMES * est else [])
+               ([('rate', HIGH_FEE_RATE)] if paid > HIGH_FEE_RATE else []) + \
+               ([('times', est)] if est and paid > HIGH_FEE_TIMES * est else [])
         return dict(vault=i, coin=coin, payments=[dict(to=o[0], amount=o[2], script=o[1].hex()) for o in outs],
-                    amount=total, fee=fee, fee_rate=rate, change=change, change_to_fee=dropped, high_fee=high,
-                    most_vsize=size + (CHANGE_VBYTES if change else 0))
+                    amount=total, fee=fee, fee_rate=rate, paid_rate=paid, change=change, change_to_fee=dropped,
+                    high_fee=high, most_vsize=vsize)
 
     def _estimate(self):
         """The chain source's fee rate in sat/vB, at least 1 (the least this wallet signs), or None."""
@@ -653,7 +674,8 @@ class Wallet:
             if coin['vout'] >= len(ftx.outputs) or ftx.outputs[coin['vout']] != (coin['value'], self.spk(i)):
                 raise WalletError('the chain source gives a funding transaction that does not pay this vault: nothing was signed')
             self._second_opinion(i, coin)
-            change_vault = self._new_vault(self._reserved()) if p['change'] else None   # no limit: this spend pays it
+            pays_own = self._paid_vaults([o['to'] for o in p['payments']])         # never the change on top of one
+            change_vault = self._new_vault(self._reserved() | pays_own) if p['change'] else None   # no limit: this spend pays it
             tx = Tx(2, 0)
             tx.inputs.append(Input(coin['txid'], coin['vout']))
             for o in p['payments']:
@@ -685,18 +707,29 @@ class Wallet:
         return rec
 
     def _second_opinion(self, i, coin):
-        """Every server behind the chain source (both of the default one and its backup) must show the coin of vault i
-        unspent, the mempool counted, confirmed, with its amount and script, before its one signature is spent: one
-        server that lies, lags behind or invents a coin is not enough to burn it."""
-        for src in sources(self.node):
+        """Before the one signature of vault i is spent, every server asked (chain.witnesses: both of the default
+        source, and the default ones too when the source is one Esplora server not marked as one's own) must show
+        that coin unspent, the mempool counted, confirmed, with its amount and script, and no other coin ever paid to
+        the vault: one server that lies, lags behind, invents a coin or hides a second payment is not enough to burn
+        it."""
+        spk, mine = self.spk(i), sources(self.node)
+        for src in witnesses(self.node, self.network):
+            more = '' if src in mine else '. If the server you chose is your own, mark it so in Preferences'
             try:
                 got = src.unspent(coin['txid'], coin['vout'])
+                seen = src.history([spk], self.birth)[spk]
             except ChainError as e:
                 raise WalletError(f'{src.describe()} could not confirm the coin of vault {i} ({e}): nothing was signed. '
-                                  f'Try again in a while') from None
-            if not got or not got['confirmed'] or (got['value'], got['script']) != (coin['value'], self.spk(i).hex()):
+                                  f'Try again in a while{more}') from None
+            if not got or not got['confirmed'] or (got['value'], got['script']) != (coin['value'], spk.hex()):
                 raise WalletError(f"{src.describe()} does not show the coin of vault {i} confirmed and unspent, with "
-                                  f"{coin['value']:,} sats: nothing was signed")
+                                  f"{coin['value']:,} sats: nothing was signed{more}")
+            if len(seen) > 1:
+                raise WalletError(f'{src.describe()} shows {len(seen)} coins paid to vault {i}: a vault paid more than '
+                                  f'once is not spent, since one spend could take only one of them. Nothing was signed')
+            if [(c['txid'], c['vout'], c['value'], c['spent_by']) for c in seen] != [(coin['txid'], coin['vout'], coin['value'], None)]:
+                raise WalletError(f"{src.describe()} does not show the coin of vault {i} as the only one, unspent: "
+                                  f"nothing was signed{more}")
 
     def broadcast(self, i):
         """Send the signed spend of vault i through the chain source (its hex can also go from a node of your own)."""

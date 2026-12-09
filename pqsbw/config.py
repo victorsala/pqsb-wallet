@@ -14,6 +14,8 @@ file, the settings of one network go in a table of its name:
     [signet]
     chain = "esplora"                         # PQSBW_CHAIN: where it reads the chain, esplora or bitcoind (pqsbw/chain.py)
     esplora = "https://mempool.space/signet/api"    # PQSBW_ESPLORA: the Esplora server (the default on signet)
+    esplora_mine = false                      # PQSBW_ESPLORA_MINE: true for a server of your own, which the wallet
+                                              # believes alone; else the default servers are asked too before it signs
     rpc = "http://127.0.0.1:38332"            # PQSBW_RPC, for chain = "bitcoind": your own node
     cookie = "/srv/signet/signet/.cookie"     # PQSBW_COOKIE; or rpc_user and rpc_password (PQSBW_RPC_USER, ..._PASSWORD)
     port = 8771                               # PQSBW_PORT
@@ -104,6 +106,7 @@ class Config:
         if self.chain not in CHAINS:
             raise ConfigError(f'chain is {self.chain}: it can be {" or ".join(CHAINS)}')
         self.esplora = own('PQSBW_ESPLORA', 'esplora', DEFAULT_ESPLORA.get(network))
+        self.esplora_mine = str(own('PQSBW_ESPLORA_MINE', 'esplora_mine', False)).lower() in ('true', '1', 'yes')
         self.rpc = own('PQSBW_RPC', 'rpc', f'http://127.0.0.1:{RPC_PORT[network]}')
         self.rpc_user = own('PQSBW_RPC_USER', 'rpc_user', None)
         self.rpc_password = own('PQSBW_RPC_PASSWORD', 'rpc_password', None)

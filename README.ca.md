@@ -79,7 +79,8 @@ s'importa després de marcar una casella que ho diu. Les mateixes 12 paraules do
 - Enviar signa i després mostra la transacció: l'envies des de la pàgina, pel servidor de la cadena, o copies l'hex al
   teu node. Un vault només es signa un cop: tria bé la comissió, perquè després no es pot apujar. Una comissió de més
   d'una quarta part del que surt de la cartera, de més de 10 vegades l'estimació del servidor o de més de 100 sat/vB
-  demana marcar una casella abans, i un canvi que costaria més de gastar que el que val va a la comissió.
+  demana marcar una casella abans. El canvi només va a la comissió quan mai no podria pagar la seva pròpia despesa, ni
+  a 1 sat/vB (uns 1.200 sats); si és més, va a un vault nou, que pot esperar que baixin les comissions.
 - Rebre no dona cap adreça nova mentre les 19 últimes que ha donat no s'hagin cobrat: una cartera restaurada des de
   les paraules mira 20 vaults més enllà de l'últim usat (100 la primera vegada, i a Vaults amb «Mira 100 vaults més enllà»).
 - Les despeses PQSB són transaccions estàndard normals: els nodes les retransmeten i els miners les minen tal com són,
@@ -95,9 +96,11 @@ Cada xarxa llegeix la cadena d'una font, que es tria a Preferències, a la pàgi
   (un mempool o un esplora instal·lat per tu). No cal descarregar res, però el servidor veu les adreces dels teus
   vaults i la teva IP, i et refies del que diu que hi ha a la cadena. No et pot moure les monedes: la cartera signa a
   la teva màquina. Tampoc no pot fer que un vault gasti la seva única signatura en una moneda que no hi és: abans de
-  signar, tots els servidors de la font (amb la de per defecte, tots dos) han de mostrar la moneda confirmada i sense
-  gastar, i una despesa antiga només s'accepta si la seva signatura passa l'script del vault. Si un dels dos no respon,
-  no es pot signar fins que torni, o fins que triïs un sol servidor o el teu node a Preferències.
+  signar, més d'un servidor ha de mostrar la moneda confirmada, sense gastar i com l'única que ha cobrat el vault. Amb
+  la font per defecte són els seus dos servidors; amb un servidor triat per tu, també es pregunta pels servidors per
+  defecte de la xarxa, tret que a Preferències el marquis com a teu. Una despesa antiga només s'accepta si la seva
+  signatura passa l'script del vault. Si un dels servidors no respon, no es pot signar fins que torni, o fins que
+  llegeixis la cadena del teu node.
 - **El teu node Bitcoin Core**, amb `blockfilterindex=1` (pot ser podat): ningú no veu res. Regtest només té aquesta
   opció, perquè la seva cadena només existeix a la teva màquina.
 

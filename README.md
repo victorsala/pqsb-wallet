@@ -75,8 +75,9 @@ so. The same 12 words give other vaults on each network.
   one: the PQSB signature is long), so receive well above its fee, or it takes most of the coin.
 - Send signs, then shows the transaction: send it from the page, through the chain server, or copy its hex to your own
   node. A vault is signed once, so pick the fee rate with care: it cannot be raised later. A fee above a quarter of
-  what leaves the wallet, ten times the server's estimate or 100 sat/vB takes a tick in a box first, and change that
-  would cost more to spend than it holds goes to the fee.
+  what leaves the wallet, ten times the server's estimate or 100 sat/vB takes a tick in a box first. Change goes to
+  the fee only when it could never pay for its own spend, not even at 1 sat/vB (about 1,200 sats); more goes to a
+  new vault, which can wait for lower fees.
 - PQSB spends are ordinary standard transactions: nodes relay them and miners mine them as they are, with no special
   path to a miner.
 
@@ -90,8 +91,10 @@ Each network reads the chain from one source, picked in Preferences on the page 
   yourself included (a self-hosted mempool or esplora). Nothing to download, but the server sees the addresses of your
   vaults and your IP address, and you trust it for what it says is on the chain. It cannot move your coins: the wallet
   signs on your machine. Nor can it make a vault spend its one signature on a coin that is not there: before signing,
-  every server behind the source (with the default one, both) must show the coin confirmed and unspent, and a past
-  spend is taken in only if its signature passes the vault's script.
+  more than one server must show the coin confirmed, unspent and the only one paid to the vault. With the default
+  source those are its two servers; with a server you chose, the network's default servers are asked about the coin
+  too, unless you mark the server as your own in Preferences. A past spend is taken in only if its signature passes
+  the vault's script.
 - **Your own Bitcoin Core node**, with `blockfilterindex=1` (it can be pruned): nobody sees anything. Regtest has only
   this one, since its chain exists on your machine alone.
 
@@ -121,6 +124,7 @@ names), else a default. The full list is at the top of [pqsbw/config.py](pqsbw/c
 | `PQSBW_NETWORKS` | the one of `PQSBW_NETWORK` | the networks the page offers, comma separated, each with its own wallet |
 | `PQSBW_CHAIN` | `esplora` on signet and mainnet, `bitcoind` on regtest | where it reads the chain |
 | `PQSBW_ESPLORA` | `https://mempool.space/signet/api` on signet, `https://blockstream.info/api` on mainnet | the Esplora server |
+| `PQSBW_ESPLORA_MINE` | `false` | `true` for an Esplora server of your own, believed alone; otherwise the default servers are asked too before signing |
 | `PQSBW_DATA` | `~/.local/share/pqsbw` | each network's wallet in a folder of its name |
 | `PQSBW_RPC`, `PQSBW_COOKIE` | `127.0.0.1` on the network's port; `~/<network>/<network>/.cookie`, else `~/.bitcoin/<network>/.cookie` | your node, for `bitcoind`; or `PQSBW_RPC_USER` and `PQSBW_RPC_PASSWORD` |
 | `PQSBW_PORT` | 8770 regtest, 8771 signet, 8772 mainnet (the network the page opens on) | the page's port |
@@ -182,8 +186,8 @@ once every spend is confirmed. That is also why closing the wallet waits for the
 - A fee of at least 1 sat/vB: a vault cannot be signed again with a higher fee.
 - No new address while the last 19 given are unpaid: a wallet restored from its words looks 20 vaults past the last
   one used (100 at its first read, and on Vaults with "Look 100 vaults further").
-- Signing needs every server behind the chain source to answer: with the default Esplora source, both servers. When
-  one is down, wait, or pick a single server or your own node in Preferences.
+- Signing needs every server it asks to answer: with an Esplora source, two at least. When one is down, wait, or
+  read the chain from your own node.
 - The derivation is this project's own. Other wallets do not see these vaults.
 
 ## Development

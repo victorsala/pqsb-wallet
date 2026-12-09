@@ -69,9 +69,13 @@ class FakeEsplora:
             return 200, self.node.call('getblockhash', int(parts[1])), 'text/plain'
         if parts == ['fee-estimates']:
             return 200, json.dumps({'1': 3.5, '6': 2.0, '144': 1.0}), 'application/json'
-        if len(parts) == 2 and parts[0] == 'tx':
+        if len(parts) == 2 and parts[0] == 'tx':          # as a real one: 404 for a transaction it does not know
             block = self.where.get(parts[1])
-            tx = self.node.call('getrawtransaction', parts[1], 2, block) if block else self.node.call('getrawtransaction', parts[1], 2)
+            try:
+                tx = self.node.call('getrawtransaction', parts[1], 2, block) if block else self.node.call('getrawtransaction', parts[1], 2)
+            except ChainError:
+                return 404, 'Transaction not found', 'text/plain'
+            block = block or tx.get('blockhash')
             return 200, json.dumps(self.tx_json(tx, self.node.call('getblockheader', block) if block else None)), 'application/json'
         if len(parts) == 4 and parts[0] == 'tx' and parts[2] == 'outspend' and parts[3].isdigit():
             return 200, json.dumps({'spent': self.node.call('gettxout', parts[1], int(parts[3]), True) is None}), 'application/json'

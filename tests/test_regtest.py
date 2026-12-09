@@ -88,7 +88,7 @@ class Inventor:
         if self.spk in h:
             tip = self.node.tip()
             h[self.spk].append(dict(txid=self.tx.txid(), vout=0, value=self.tx.outputs[0][0], height=tip,
-                                    block=self.node.call('getblockhash', tip), time=int(time.time()), spent_by=None,
+                                    block=node.call('getblockhash', tip), time=int(time.time()), spent_by=None,
                                     spent_height=None, spent_time=None))
         return h
 
@@ -116,6 +116,18 @@ class Forger:
                      spent_tx=dict(hex=self.tx.serialize().hex(), vsize=self.tx.vsize(),
                                    outputs=[(v, s.hex(), None) for v, s in self.tx.outputs]))
         return h
+
+    def __getattr__(self, name):
+        return getattr(self.node, name)
+
+
+class Hider:
+    """A chain source that does not show one transaction: a payment it hides, or has not seen yet."""
+    def __init__(self, node, txid):
+        self.node, self.txid = node, txid
+
+    def history(self, spks, start=0):
+        return {s: [c for c in cs if c['txid'] != self.txid] for s, cs in self.node.history(spks, start).items()}
 
     def __getattr__(self, name):
         return getattr(self.node, name)
@@ -175,8 +187,8 @@ def main():
         assert w.plan(0, [(w.address(7), 1000)])['payments'][0]['amount'] == 1000     # one never used: fine
         print('refusals before signing: ok')
 
-        # fees: a high one is signed only with a yes to it, and a spend only as its plan was checked; change that would
-        # cost more to spend than it holds goes to the fee
+        # fees: a high one is signed only with a yes to it, and a spend only as its plan was checked; change that could
+        # not pay for its own spend even at 1 sat/vB goes to the fee, and more goes to a new vault, at any fee rate
         assert [k for k, _ in w.plan(0, [(to, 1_000)], fee_rate=2)['high_fee']] == ['share']
         assert w.plan(0, [(to, 50_000)], fee_rate=2)['high_fee'] == []
         refused(lambda: w.spend(0, [(to, 1_000)], 2), 'is high (share)')
@@ -187,11 +199,14 @@ def main():
         refused(lambda: w.plan(0, [(to, 1_000)], fee_rate=float('inf')), 'not a number')
         refused(lambda: w.plan(0, [(to, 1_000)], fee_rate=float('nan')), 'not a number')
         pl = w.plan(0, [(to, 50_000)], fee_rate=2)
-        worth = math.ceil(2 * w.lock(0).spend_vsize(b'\x00\x20' + bytes(32)))
+        worth = math.ceil(1 * w.lock(0).spend_vsize(b'\x00\x20' + bytes(32)))     # its spend at 1 sat/vB
         small = w.plan(0, [(to, 100_000 - pl['fee'] - 331)], fee_rate=2)
         assert (small['change'], small['change_to_fee'], small['fee']) == (0, 331, pl['fee'] + 331), small
+        assert small['paid_rate'] == small['fee'] / small['most_vsize'] > 2, small     # the rate paid, change and all
         kept = w.plan(0, [(to, 100_000 - pl['fee'] - worth)], fee_rate=2)
         assert (kept['change'], kept['change_to_fee']) == (worth, 0), (kept, worth)
+        hi = w.plan(0, [(to, 50_000)], fee_rate=30)        # change it would cost more to spend at 30 sat/vB: kept
+        assert 0 < hi['change'] < 30 * worth and hi['change_to_fee'] == 0 and hi['paid_rate'] <= 30, hi
         assert w.record(0) is None and w.issued == 2
         print('fees: a high one takes a yes, a spend is signed as checked, change not worth its spend goes to the fee: ok')
 
@@ -457,6 +472,57 @@ def main():
         Wallet(os.path.join(tmp, 'e'), node)
         assert not os.path.exists(busy)
         print('job files left behind are removed on opening: ok')
+
+        # a single Esplora server, not one's own, is not believed alone: the network's default servers are asked too
+        # (a second fake stands for them here, regtest having none); one's own server, a node, or the default pair are
+        # asked alone
+        from pqsbw import chain as chainmod
+        from tests.esplora_fake import FakeEsplora
+        one, other = FakeEsplora(node), FakeEsplora(node)
+        chainmod.DEFAULT_ESPLORA['regtest'] = other.url
+        try:
+            lone = Esplora(one.url, 'regtest')
+            assert [s.url for s in chainmod.witnesses(lone, 'regtest')] == [one.url, other.url]
+            assert [s.url for s in chainmod.witnesses(Esplora(one.url, 'regtest', mine=True), 'regtest')] == [one.url]
+            assert chainmod.witnesses(node, 'regtest') == [node]
+            assert chainmod.witnesses(Failover(lone, node), 'regtest') == [lone, node]
+            wl = Wallet(os.path.join(tmp, 'e'), Inventor(lone, we.spk(5), made))
+            assert wl.vault(5)['status'] == 'protected'
+            refused(lambda: wl.spend(5, [(to, 1_000_000)]), 'mark it so in Preferences')
+            assert we.record(5) is None
+            assert Esplora(one.url, 'regtest').unspent('ab' * 32, 0) is None         # a transaction it does not know
+        finally:
+            del chainmod.DEFAULT_ESPLORA['regtest']
+            one.close()
+            other.close()
+        print('a single server is not believed alone: ok')
+
+        # the change never lands on a vault of this wallet that the same spend pays (an address this copy had not
+        # given yet), and a signed spend that pays one keeps it from being handed out
+        Wallet.create(os.path.join(tmp, 'h'), 'regtest', bip39.new_phrase())
+        wh = Wallet(os.path.join(tmp, 'h'), node)
+        assert wh.receive(new=True)[0] == 0
+        fund(wh.address(0), 200_000)
+        mine()
+        rh = wh.spend(0, [(wh.address(1), 50_000)], 2)
+        assert rh['change_vault'] == 2 and 1 in wh._reserved() and wh.issued == 3, (rh['change_vault'], wh.issued)
+        wh.broadcast(0)
+        mine()
+        assert status(wh, 1) == 'protected' and status(wh, 2) == 'protected'
+        print('the change never lands on a vault the spend pays: ok')
+
+        # a vault paid twice whose second payment the first server hides (or has not seen yet): the backup shows both,
+        # so nothing is signed; with an honest source the vault shows as paid twice and is refused before
+        j = wh.receive(new=True)[0]
+        fund(wh.address(j), 30_000)
+        second = fund(wh.address(j), 40_000)
+        mine()
+        refused(lambda: wh.plan(j, [(to, 10_000)], 2), 'paid 2 times')
+        wd = Wallet(os.path.join(tmp, 'h'), Failover(Hider(node, second), node))
+        assert wd.vault(j)['status'] == 'protected'
+        refused(lambda: wd.spend(j, [(to, 10_000)], 2), 'shows 2 coins paid to vault')
+        assert wh.record(j) is None
+        print('a second payment one server hides is seen: ok')
 
         # another phrase sees none of it
         Wallet.create(os.path.join(tmp, 'c'), 'regtest', bip39.new_phrase())

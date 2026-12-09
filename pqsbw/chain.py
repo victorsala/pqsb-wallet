@@ -16,7 +16,9 @@
     syncing()        (block, headers) while a node is still catching up, else None
     describe()       what it is and where, for the page (no password)
 
-sources(node) gives every server behind a source (both of a Failover), for the wallet to ask each before it signs.
+sources(node) gives every server behind a source (both of a Failover); witnesses(node, network) the servers the wallet
+asks before it signs: those, and the network's default ones when the source is one Esplora server not marked as one's
+own (esplora_mine), since a server alone could make up a coin.
 
 connect() makes the source of a wallet: its folder's config.json if that names one (the page's Preferences writes it),
 else the config's (pqsbw/config.py).
@@ -56,6 +58,8 @@ class Unreachable(ChainError):
 
 
 class Bitcoind:
+    mine = True                             # a node is one's own: the wallet believes it alone
+
     def __init__(self, url, cookie=None, user=None, password=None, timeout=120):
         self.url, self.cookie, self.timeout = url.rstrip('/'), cookie, timeout
         self.userpass = (user, password) if user else None
@@ -205,8 +209,8 @@ class Esplora:
     WORKERS = 3
     CUT = (ConnectionResetError, BrokenPipeError, TimeoutError, http.client.IncompleteRead)
 
-    def __init__(self, url, network, timeout=15):
-        self.url, self.network, self.timeout = url.rstrip('/'), network, timeout
+    def __init__(self, url, network, timeout=15, mine=False):
+        self.url, self.network, self.timeout, self.mine = url.rstrip('/'), network, timeout, mine
         u = urllib.parse.urlsplit(self.url)
         if u.scheme not in ('http', 'https') or not u.hostname:
             raise ChainError(f'the Esplora server is an address that starts with https:// or http://, not {url}')
@@ -423,20 +427,40 @@ def sources(node):
     return node.sources() if isinstance(node, Failover) else [node]
 
 
+_public = {}                                # url: the Esplora of a default server, asked before signing
+
+
+def witnesses(node, network):
+    """The servers asked about a coin before it is signed: every one behind the source, and the network's default
+    server and its backup too when the source is one Esplora server that is not one's own: a server alone, a public
+    one or a friend's, could make up a coin and burn a vault's one signature."""
+    got = sources(node)
+    if isinstance(node, Failover) or getattr(node, 'mine', False):
+        return got
+    have = {getattr(s, 'url', None) for s in got}
+    for url in (DEFAULT_ESPLORA.get(network), BACKUP_ESPLORA.get(network)):
+        if url and url.rstrip('/') not in have:
+            if (url, network) not in _public:
+                _public[(url, network)] = Esplora(url, network)
+            got.append(_public[(url, network)])
+    return got
+
+
 def network_of(node):
     """The network a source is on, from its block 0 (mainnet, testnet3, testnet4, signet, regtest), or None."""
     return GENESIS.get(node.genesis())
 
 
-def source(network, chain, esplora=None, rpc=None, cookie=None, rpc_user=None, rpc_password=None):
-    """A chain source from its settings: chain is esplora (with its url) or bitcoind (with rpc, and a cookie or a user
-    and password). The network's default Esplora server comes with its backup."""
+def source(network, chain, esplora=None, rpc=None, cookie=None, rpc_user=None, rpc_password=None, esplora_mine=False):
+    """A chain source from its settings: chain is esplora (with its url; esplora_mine: a server of one's own) or
+    bitcoind (with rpc, and a cookie or a user and password). The network's default Esplora server comes with its
+    backup."""
     if chain == 'esplora':
         if not esplora:
             raise ChainError(f'{network}: no Esplora server named (esplora = "https://...")')
         if esplora.rstrip('/') == DEFAULT_ESPLORA.get(network) and BACKUP_ESPLORA.get(network):
             return Failover(Esplora(esplora, network), Esplora(BACKUP_ESPLORA[network], network))
-        return Esplora(esplora, network)
+        return Esplora(esplora, network, mine=bool(esplora_mine))
     if chain == 'bitcoind':
         return Bitcoind(rpc, cookie=None if rpc_user else cookie, user=rpc_user, password=rpc_password)
     raise ChainError(f'{network}: chain is {chain}: it can be {" or ".join(CHAINS)}')
@@ -459,7 +483,7 @@ def default_source(network):
     """The source of pqsbw/config.py for the network, whatever a wallet's folder says."""
     c = Config(network)
     return source(network, c.chain, esplora=c.esplora, rpc=c.rpc, cookie=c.cookie, rpc_user=c.rpc_user,
-                  rpc_password=c.rpc_password)
+                  rpc_password=c.rpc_password, esplora_mine=c.esplora_mine)
 
 
 def connect(network, datadir, fallback=None):
@@ -468,7 +492,7 @@ def connect(network, datadir, fallback=None):
     c, own = Config(network), own_settings(datadir)
     if not own.get('chain'):
         return fallback if fallback is not None else default_source(network)
-    keys = ('esplora', 'rpc', 'cookie', 'rpc_user', 'rpc_password')
+    keys = ('esplora', 'rpc', 'cookie', 'rpc_user', 'rpc_password', 'esplora_mine')
     if own.get('chain') and own['chain'] != c.chain:        # another kind than the config's: only its own settings
         return source(network, own['chain'], **{k: own.get(k) for k in keys})
     return source(network, own.get('chain') or c.chain, **{k: own.get(k, getattr(c, k)) for k in keys})

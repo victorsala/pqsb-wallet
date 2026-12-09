@@ -4,6 +4,7 @@
 A server on a free port and a temporary folder each run; the live wallets are not touched."""
 import html
 import http.client
+import json
 import os
 import re
 import shutil
@@ -308,6 +309,16 @@ def main():
             assert oct(os.stat(os.path.join(d, 'config.json')).st_mode & 0o777) == '0o600'
             body = c.get('/preferences?done=chain')[2]
             assert f'Connected: it reads the chain from Esplora, {fake.url}' in body and 'value="esplora" checked' in body, body
+            assert 'no default server to ask too' in body, body         # regtest: no one else to ask
+            assert json.load(open(os.path.join(d, 'config.json')))['esplora_mine'] is False
+            app.network = 'signet'          # a single server on signet: the default ones are asked too, and named
+            body = c.get('/preferences')[2]
+            assert ('also asks https://mempool.space/signet/api and https://blockstream.info/signet/api about it' in body
+                    and 'name="esplora_mine" value="yes">' in body), body
+            app.network = 'regtest'
+            assert c.post('/preferences/chain', {'chain': 'esplora', 'esplora': fake.url, 'esplora_mine': 'yes'})[0] == 303
+            assert json.load(open(os.path.join(d, 'config.json')))['esplora_mine'] is True and app.node.mine
+            assert 'Marked as your own server' in c.get('/preferences')[2]
             assert app.scan(force=True)['total'] == before and 'Confirmed balance' in c.get('/')[2]
             code, where, _ = c.post('/preferences/chain', {'chain': 'default'})
             assert (code, where) == (303, '/preferences?done=chain') and app.node is node

@@ -1,5 +1,19 @@
 # Changes
 
+## 0.8.3
+
+Safety fixes:
+
+- A single Esplora server chosen in Preferences is no longer believed alone before signing: the network's default
+  servers are asked about the coin too. A server of your own can be marked so ("This Esplora server is my own"), and
+  is then believed alone, as a node is (`init --esplora-mine`, `esplora_mine` in the configuration).
+- Before signing, every server asked must show the vault paid exactly once: a second payment one server hides, or
+  has not seen yet, stops the signature.
+- The change of a spend never goes to a vault of this wallet that the same spend pays, and a vault a signed spend
+  pays is not handed out by Receive.
+- Change goes to the fee only when it could not pay for its own spend even at 1 sat/vB (about 1,200 sats); more goes
+  to a new vault, whatever the fee rate. The fee thresholds, and the summary, use the rate actually paid.
+
 ## 0.8.2
 
 Safety fixes:

@@ -47,7 +47,7 @@ def cmd_init(a):
         node = named or _node(d, a.network)
         birth = a.birth if a.birth is not None else node.tip()
     Wallet.create(d, a.network, phrase, birth=birth, restore=a.restore)
-    own = ({'chain': 'esplora', 'esplora': a.esplora} if a.esplora else
+    own = ({'chain': 'esplora', 'esplora': a.esplora, 'esplora_mine': a.esplora_mine} if a.esplora else
            dict({k: v for k, v in (('rpc', a.rpc), ('cookie', a.cookie)) if v}, chain='bitcoind') if a.rpc or a.cookie else None)
     if own:
         _write_private(os.path.join(d, 'config.json'), json.dumps(own) + '\n')
@@ -106,10 +106,11 @@ def cmd_send(a):
     p = w.plan(a.vault, pays, a.fee_rate)
     for o in p['payments']:
         print(f"  pay {sats(o['amount'])} to {o['to']}")
-    print(f"vault {a.vault}: fee {sats(p['fee'])} ({p['fee_rate']:g} sat/vB), change {sats(p['change'])}"
+    paid = f", {p['paid_rate']:.1f} paid with the change" if p['change_to_fee'] else ''
+    print(f"vault {a.vault}: fee {sats(p['fee'])} ({p['fee_rate']:g} sat/vB{paid}), change {sats(p['change'])}"
           f"{' to a new vault' if p['change'] else ''}")
     if p['change_to_fee']:
-        print(f"  the change, {sats(p['change_to_fee'])} sats, would cost more to spend than it holds: it goes to the fee")
+        print(f"  the change, {sats(p['change_to_fee'])} sats, could not pay for its own spend even at 1 sat/vB: it goes to the fee")
     yes = ('y', 's', 'yes', 'si', 'sí')
     ok = a.high_fee_ok
     if p['high_fee']:
@@ -185,6 +186,8 @@ def main():
     s = sub.add_parser('init', help='make a wallet: new 12 words, or --restore yours')
     s.add_argument('--restore', action='store_true')
     s.add_argument('--rpc'); s.add_argument('--cookie'); s.add_argument('--esplora', help='read the chain from this Esplora server')
+    s.add_argument('--esplora-mine', action='store_true',
+                   help='the Esplora server is your own: believe it alone (else the default servers are asked too before signing)')
     s.add_argument('--birth', type=int, help='the first block to read (new words: the tip now; restored: 0)')
     s.set_defaults(f=cmd_init)
     s = sub.add_parser('scan', help='every vault, its coins and its status')

@@ -261,8 +261,18 @@ CA = {
     'This fee is high: {why}. A vault cannot be signed again with another fee.':
         'Aquesta comissió és alta: {why}. Un vault no es pot tornar a signar amb una altra comissió.',
     'Yes, I want to pay this fee: {fee}.': 'Sí, vull pagar aquesta comissió: {fee}.',
-    'The change, {x}, would cost more to spend than it holds: it goes to the fee.':
-        'El canvi, {x}, costaria més de gastar que el que val: va a la comissió.',
+    'The change, {x}, could not pay for its own spend even at 1 sat/vB: it goes to the fee.':
+        'El canvi, {x}, no podria pagar la seva pròpia despesa ni a 1 sat/vB: va a la comissió.',
+    '{r} sat/vB with the change, {n} vB': '{r} sat/vB amb el canvi, {n} vB',
+    'A server alone could make up a coin: before signing, the wallet also asks {who} about it.':
+        "Un servidor sol podria inventar-se una moneda: abans de signar, la cartera també en pregunta a {who}.",
+    ' and ': ' i ',
+    'This network has no default server to ask too: the wallet believes this one alone.':
+        "Aquesta xarxa no té cap servidor per defecte a qui preguntar també: la cartera es creu aquest sol.",
+    'Marked as your own server: the wallet believes it alone.':
+        'Marcat com a servidor teu: la cartera se\'l creu sense preguntar a ningú més.',
+    'This Esplora server is my own: believe it alone. Otherwise, before signing, the wallet also asks the default servers about the coin.':
+        "Aquest servidor Esplora és meu: creu-te'l sense preguntar a ningú més. Si no, abans de signar, la cartera també pregunta per la moneda als servidors per defecte.",
     'the wallet is busy (signing?): try again in a while':
         "la cartera està ocupada (signant?): torna-ho a provar d'aquí a una estona",
     'QR code of the address': "codi QR de l'adreça",
