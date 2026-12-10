@@ -44,33 +44,111 @@ At level 80, PQSB's analysis puts forging a spend at about 2^80 classical work, 
 
 ## Try it with Docker
 
+Five steps, about five minutes. You end up with the wallet's page on your own machine, on signet, where coins are
+free.
+
+### What you need
+
+- A machine with **Docker** and its Compose plugin (Linux, macOS or Windows with Docker Desktop; x86-64 or ARM).
+  `docker compose version` must answer.
+- **git**, and a browser **on that same machine**.
+- About 2 GB of disk for the build (the image itself is some 260 MB), and the internet.
+
+### 1. Get the code
+
 ```bash
-git clone https://github.com/victorsala/pqsb-wallet.git && cd pqsb-wallet
+git clone https://github.com/victorsala/pqsb-wallet.git
+cd pqsb-wallet
+```
+
+Every command below is run from this folder.
+
+### 2. Build it and start it
+
+```bash
 docker compose -f docker/compose.yaml up -d --build
 ```
 
-To check the install (PQSB's code, its solver and verifier, a folder in memory, a chain server that answers):
+The first time it takes a few minutes: it compiles Espresso's PQSB and downloads Bitcoin Core. It ends with
+`Container pqsb-wallet-wallet-1 Started`.
+
+### 3. Check the install
 
 ```bash
 docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint doctor
 ```
 
-Then open `http://pqsbw.localhost:8771` in a browser on the same machine (if that port is taken, start it with
-another: `PQSBW_PORT=8781 docker compose -f docker/compose.yaml up -d --build`). There is no key to come in: the first page
-is the only door, and it asks for 12 words or makes new ones. The page listens on `127.0.0.1:8771` only, under a name of its own so that its cookie does not go to
-the other services you open as 127.0.0.1 or localhost. Firefox and Chrome know `pqsbw.localhost`; Safari only from macOS 26 (on an older
-macOS, add the line `127.0.0.1 pqsbw.localhost` to `/etc/hosts`).
+Five lines must start with `ok`: `qsb2`, `solver`, `verifier`, `job files` and `chain`. A line that starts with
+`BAD` says what is missing (see [If something goes wrong](#if-something-goes-wrong)).
 
-It reads the chain from Blockstream's Esplora server, so it works at once, with nothing to download (see [Where it
-reads the chain](#where-it-reads-the-chain)). Signet coins are free: ask a signet faucet for some and pay them to the
-address the page gives you. To read from a signet node of your own in a container instead, add
-`-f docker/compose.node.yaml` to each command (the node takes some hours and about 7 GB to sync).
+### 4. Open the page
 
-Other commands: `docker compose -f docker/compose.yaml run --rm wallet test` runs the tests against a regtest node of
-their own; `... exec wallet pqsbw-entrypoint scan` (or `receive`, `show N`, ...) runs the command line.
+Open **<http://pqsbw.localhost:8771>** in a browser on the same machine. There is no key to come in: the first page
+asks for 12 words or makes new ones.
 
-The image builds Espresso's PQSB at a fixed commit, with its CPU solver and verifier, and Bitcoin Core 32.1 checked
-against its published hashes. It does not carry the PQSB files whose licence excludes them (see [NOTICE](NOTICE)).
+### 5. Make a wallet and receive
+
+1. **Create a new wallet.** Write the 12 words down by hand, and the fingerprint next to them. Nothing is stored:
+   lose the words and the coins are gone.
+2. **Receive** shows an address. Ask a signet faucet for coins and pay them to it.
+3. After one confirmation (about ten minutes) the coins can be spent with **Send**.
+
+Opening a wallet takes some ten seconds: it is read from the chain each time.
+
+### Day to day
+
+| To | Run |
+|---|---|
+| stop it | `docker compose -f docker/compose.yaml down` |
+| start it again | `docker compose -f docker/compose.yaml up -d` |
+| update it | `git pull`, then `docker compose -f docker/compose.yaml up -d --build` |
+| see its log | `docker compose -f docker/compose.yaml logs wallet` |
+| remove everything | `docker compose -f docker/compose.yaml down -v --rmi local` |
+
+Stopping or removing it loses no coins: no wallet is kept in the container, only your 12 words open it.
+
+### If something goes wrong
+
+- **`port is already allocated` when it starts.** Something else uses port 8771. Start it on another one, and open
+  the page there (`http://pqsbw.localhost:8781`):
+
+  ```bash
+  PQSBW_PORT=8781 docker compose -f docker/compose.yaml up -d
+  ```
+
+- **`permission denied` on the Docker socket (Linux).** Your user is not in the `docker` group:
+  `sudo usermod -aG docker $USER`, then log out and in again.
+- **`docker: 'compose' is not a docker command`.** The Compose plugin is missing: install `docker-compose-plugin`
+  (or Docker Desktop).
+- **The build stops while downloading.** It needs the internet (Debian, GitHub, bitcoincore.org). Run step 2 again:
+  it goes on from where it stopped.
+- **`doctor` says `BAD  chain`.** The container cannot reach any chain server. Wait a few seconds after starting it
+  and run `doctor` again; if it stays, the container has no internet or no DNS.
+- **The browser cannot find `pqsbw.localhost`.** Firefox, Chrome and Brave know the name; Safari only from macOS 26.
+  Elsewhere, add the line `127.0.0.1 pqsbw.localhost` to `/etc/hosts`.
+- **The page says `wrong host`.** It only answers under its own name, `pqsbw.localhost`, so that its cookie does
+  not go to the other services you open as `127.0.0.1` or `localhost`. Use the address of step 4.
+- **The page does not load at all.** `docker compose -f docker/compose.yaml ps` must show the container `running`;
+  if it does not, its log says why.
+- **You want it from another machine.** The page listens on `127.0.0.1` only, on purpose: it is plain HTTP, and the
+  12 words typed in it would cross the network in clear. From another machine, open an SSH tunnel and use the same
+  address there: `ssh -L 8771:127.0.0.1:8771 you@that-machine`.
+- **A chain server is down.** Nothing to do: there are three, each gets 2 seconds, and the next one is asked.
+- **You want the page in Catalan.** Pick it in Preferences, at the top of the page; or start it with
+  `PQSBW_LANG=ca docker compose -f docker/compose.yaml up -d`.
+
+### More
+
+- **Mainnet** is offered in Preferences, with real bitcoin: read [Mainnet](#mainnet) first.
+- **A signet node of your own**, in a container too, so that no server sees your addresses: add
+  `-f docker/compose.node.yaml` after `-f docker/compose.yaml` in each command. The node takes some hours and about
+  7 GB to catch up.
+- **The command line:** `docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint scan` (or `receive`,
+  `show N`, `send ...`).
+- **The tests**, against a regtest node of their own: `docker compose -f docker/compose.yaml run --rm wallet test`.
+- **What the image holds:** Espresso's PQSB at a fixed commit, with its CPU solver and verifier, and Bitcoin Core
+  32.1 checked against its published hashes. It does not carry the PQSB files whose licence excludes them (see
+  [NOTICE](NOTICE)). Where the chain is read from: [Where it reads the chain](#where-it-reads-the-chain).
 
 ## Mainnet
 

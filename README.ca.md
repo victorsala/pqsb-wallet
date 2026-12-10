@@ -46,37 +46,113 @@ Al nivell 80, l'anàlisi de PQSB situa la falsificació d'una despesa en uns 2^8
 
 ## Provar-la amb Docker
 
+Cinc passos, uns cinc minuts. Acabes amb la pàgina de la cartera al teu ordinador, a signet, on les monedes són
+gratis.
+
+### Què et cal
+
+- Un ordinador amb **Docker** i el seu connector Compose (Linux, macOS o Windows amb Docker Desktop; x86-64 o ARM).
+  `docker compose version` ha de respondre.
+- **git**, i un navegador **en aquell mateix ordinador**.
+- Uns 2 GB de disc per construir-la (la imatge en fa uns 260 MB), i Internet.
+
+### 1. Baixa el codi
+
 ```bash
-git clone https://github.com/victorsala/pqsb-wallet.git && cd pqsb-wallet
+git clone https://github.com/victorsala/pqsb-wallet.git
+cd pqsb-wallet
+```
+
+Totes les ordres de sota es fan des d'aquesta carpeta.
+
+### 2. Construeix-la i arrenca-la
+
+```bash
 docker compose -f docker/compose.yaml up -d --build
 ```
 
-Per comprovar la instal·lació (el codi de PQSB, el cercador i el verificador, una carpeta en memòria i un servidor de
-la cadena que respon):
+El primer cop triga uns minuts: compila el PQSB d'Espresso i baixa Bitcoin Core. Acaba amb
+`Container pqsb-wallet-wallet-1 Started`.
+
+### 3. Comprova la instal·lació
 
 ```bash
 docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint doctor
 ```
 
-Després obre `http://pqsbw.localhost:8771` amb un navegador del mateix ordinador (si aquest port és ocupat, arrenca-la
-amb un altre: `PQSBW_PORT=8781 docker compose -f docker/compose.yaml up -d --build`). No cal cap clau per entrar-hi: la
-portada és l'única porta, i demana 12 paraules o en fa de noves. La pàgina només escolta a
-`127.0.0.1:8771`, amb un nom propi perquè la seva galeta no vagi als altres serveis que obres com a 127.0.0.1 o
-localhost. Firefox i Chrome
-coneixen `pqsbw.localhost`; Safari només des de macOS 26 (en un macOS més antic, afegeix la línia
-`127.0.0.1 pqsbw.localhost` a `/etc/hosts`). Per veure-la en català,
-posa `PQSBW_LANG: ca` a `docker/compose.yaml`, o tria «Català» a Preferències, a dalt de la pàgina.
+Cinc línies han de començar per `ok`: `qsb2`, `solver`, `verifier`, `job files` i `chain`. Una línia que comença per
+`BAD` diu què falta (vegeu [Si alguna cosa falla](#si-alguna-cosa-falla)).
 
-Llegeix la cadena del servidor Esplora de Blockstream, o sigui que funciona a l'instant i sense descarregar res
-(vegeu [D'on llegeix la cadena](#don-llegeix-la-cadena)). Les monedes de signet són gratis: demana'n a una aixeta de
-signet i paga-les a l'adreça que et doni la pàgina. Per llegir-la d'un node signet propi, també en un contenidor,
-afegeix `-f docker/compose.node.yaml` a cada ordre (el node triga unes hores i ocupa uns 7 GB).
+### 4. Obre la pàgina
 
-Altres ordres: `docker compose -f docker/compose.yaml run --rm wallet test` passa els tests amb un node regtest
-propi; `... exec wallet pqsbw-entrypoint scan` (o `receive`, `show N`...) fa servir la línia d'ordres.
+Obre **<http://pqsbw.localhost:8771>** amb un navegador del mateix ordinador. No cal cap clau per entrar-hi: la
+portada demana 12 paraules o en fa de noves.
 
-La imatge compila PQSB d'Espresso en un commit fix, amb el solver de CPU i el verificador, i Bitcoin Core 32.1
-comprovat amb els hashos publicats. No porta els fitxers de PQSB que la seva llicència exclou (vegeu [NOTICE](NOTICE)).
+### 5. Fes una cartera i rep
+
+1. **Crea una cartera nova.** Apunta les 12 paraules a mà, i l'empremta al costat. No es guarda res: si perds les
+   paraules, perds les monedes.
+2. **Rebre** ensenya una adreça. Demana monedes a una aixeta de signet i paga-les-hi.
+3. Després d'una confirmació (uns deu minuts) les monedes es poden gastar amb **Enviar**.
+
+Obrir una cartera triga uns deu segons: es llegeix de la cadena cada vegada.
+
+### El dia a dia
+
+| Per | Fes |
+|---|---|
+| aturar-la | `docker compose -f docker/compose.yaml down` |
+| tornar-la a arrencar | `docker compose -f docker/compose.yaml up -d` |
+| actualitzar-la | `git pull`, i després `docker compose -f docker/compose.yaml up -d --build` |
+| veure'n el registre | `docker compose -f docker/compose.yaml logs wallet` |
+| esborrar-ho tot | `docker compose -f docker/compose.yaml down -v --rmi local` |
+
+Aturar-la o esborrar-la no fa perdre cap moneda: al contenidor no hi ha cap cartera, només l'obren les teves 12
+paraules.
+
+### Si alguna cosa falla
+
+- **`port is already allocated` en arrencar.** Alguna altra cosa fa servir el port 8771. Arrenca-la en un altre, i
+  obre la pàgina allà (`http://pqsbw.localhost:8781`):
+
+  ```bash
+  PQSBW_PORT=8781 docker compose -f docker/compose.yaml up -d
+  ```
+
+- **`permission denied` al sòcol de Docker (Linux).** El teu usuari no és al grup `docker`:
+  `sudo usermod -aG docker $USER`, i després tanca la sessió i torna a entrar.
+- **`docker: 'compose' is not a docker command`.** Falta el connector Compose: instal·la `docker-compose-plugin`
+  (o Docker Desktop).
+- **La construcció s'atura mentre baixa alguna cosa.** Li cal Internet (Debian, GitHub, bitcoincore.org). Torna a
+  fer el pas 2: segueix des d'on s'havia aturat.
+- **`doctor` diu `BAD  chain`.** El contenidor no arriba a cap servidor de la cadena. Espera uns segons després
+  d'arrencar-lo i torna a fer `doctor`; si segueix igual, el contenidor no té Internet o no té DNS.
+- **El navegador no troba `pqsbw.localhost`.** Firefox, Chrome i Brave coneixen el nom; Safari només des de macOS
+  26. Si no, afegeix la línia `127.0.0.1 pqsbw.localhost` a `/etc/hosts`.
+- **La pàgina diu `wrong host`.** Només respon amb el seu nom, `pqsbw.localhost`, perquè la seva galeta no vagi als
+  altres serveis que obres com a `127.0.0.1` o `localhost`. Fes servir l'adreça del pas 4.
+- **La pàgina no carrega gens.** `docker compose -f docker/compose.yaml ps` ha d'ensenyar el contenidor `running`;
+  si no, el seu registre diu per què.
+- **La vols des d'un altre ordinador.** La pàgina només escolta a `127.0.0.1`, a propòsit: és HTTP sense xifrar, i
+  les 12 paraules que hi escrius travessarien la xarxa en clar. Des d'un altre ordinador, obre un túnel SSH i fes-hi
+  servir la mateixa adreça: `ssh -L 8771:127.0.0.1:8771 tu@aquell-ordinador`.
+- **Un servidor de la cadena ha caigut.** No has de fer res: n'hi ha tres, cadascun té 2 segons, i es pregunta al
+  següent.
+- **Vols la pàgina en català.** Tria-ho a Preferències, a dalt de la pàgina; o arrenca-la amb
+  `PQSBW_LANG=ca docker compose -f docker/compose.yaml up -d`.
+
+### Més
+
+- **Mainnet** s'ofereix a Preferències, amb bitcoin de veritat: llegeix abans [Mainnet](#mainnet).
+- **Un node signet propi**, també en un contenidor, perquè cap servidor vegi les teves adreces: afegeix
+  `-f docker/compose.node.yaml` després de `-f docker/compose.yaml` a cada ordre. El node triga unes hores i ocupa
+  uns 7 GB.
+- **La línia d'ordres:** `docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint scan` (o `receive`,
+  `show N`, `send ...`).
+- **Els tests**, amb un node regtest propi: `docker compose -f docker/compose.yaml run --rm wallet test`.
+- **Què porta la imatge:** el PQSB d'Espresso en un commit fix, amb el solver de CPU i el verificador, i Bitcoin
+  Core 32.1 comprovat amb els hashos publicats. No porta els fitxers de PQSB que la seva llicència exclou (vegeu
+  [NOTICE](NOTICE)). D'on es llegeix la cadena: [D'on llegeix la cadena](#don-llegeix-la-cadena).
 
 ## Mainnet
 

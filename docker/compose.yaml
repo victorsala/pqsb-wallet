@@ -10,7 +10,7 @@ name: pqsb-wallet
 
 services:
   wallet:
-    image: pqsb-wallet:0.12.11
+    image: pqsb-wallet:0.12.12
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -20,7 +20,7 @@ services:
       PQSBW_NETWORKS: signet,mainnet                 # the networks the page offers (regtest needs a node of its own)
       PQSBW_PORT: "${PQSBW_PORT:-8771}"              # another port: PQSBW_PORT=8781 docker compose ... up -d
       PQSBW_HOSTS: "pqsbw.localhost:${PQSBW_PORT:-8771}"     # as the browser writes it
-      PQSBW_LANG: en                                 # or ca
+      PQSBW_LANG: "${PQSBW_LANG:-en}"                # or ca: PQSBW_LANG=ca docker compose ... up -d
     volumes:
       - wallet:/data
     ports:

@@ -1,5 +1,10 @@
 # Changes
 
+## 0.12.12
+
+- The README's Docker section is now five numbered steps, a table for the day to day and a list of what to do
+  when something goes wrong. The page's language can be set when starting the container: `PQSBW_LANG=ca`.
+
 ## 0.12.11
 
 - A third default server on signet and mainnet, mempool.emzy.de, after Blockstream's and mempool.space's.
