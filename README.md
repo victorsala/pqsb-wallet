@@ -86,6 +86,11 @@ Five lines must start with `ok`: `qsb2`, `solver`, `verifier`, `job files` and `
 Open **<http://pqsbw.localhost:8771>** in a browser on the same machine. There is no key to come in: the first page
 asks for 12 words or makes new ones.
 
+> [!IMPORTANT]
+> **Use a private window with no extensions.** An extension that can read pages (a translator, a password manager,
+> an AI assistant) could read the 12 words you type. A private window usually runs without them, and keeps no
+> cookie or history once closed. Best of all, a browser you use for nothing else.
+
 ### 5. Make a wallet and receive
 
 1. **Create a new wallet.** Write the 12 words down by hand, and the fingerprint next to them. Nothing is stored:

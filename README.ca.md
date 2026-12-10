@@ -88,6 +88,12 @@ Cinc línies han de començar per `ok`: `qsb2`, `solver`, `verifier`, `job files
 Obre **<http://pqsbw.localhost:8771>** amb un navegador del mateix ordinador. No cal cap clau per entrar-hi: la
 portada demana 12 paraules o en fa de noves.
 
+> [!IMPORTANT]
+> **Fes servir una finestra privada sense extensions.** Una extensió que pot llegir pàgines (un traductor, un gestor
+> de contrasenyes, un assistent d'IA) podria llegir les 12 paraules que escrius. Una finestra privada normalment va
+> sense extensions, i no deixa cap galeta ni historial quan es tanca. El millor, un navegador que no facis servir
+> per a res més.
+
 ### 5. Fes una cartera i rep
 
 1. **Crea una cartera nova.** Apunta les 12 paraules a mà, i l'empremta al costat. No es guarda res: si perds les
