@@ -12,7 +12,7 @@ import time
 
 from pqsbw import bip39
 from pqsbw.chain import Bitcoind, ChainError, Esplora, Failover, _esplora_tx, network_of
-from pqsbw.core.store import JobFolder, MemoryStore
+from pqsbw.core.store import JobFolder, MemoryStore, memory_folder
 from pqsbw.wallet import GAP, RESTORE_GAP, Unpaid, Wallet, WalletError, coin_id, fingerprint, plan_id
 from qsb2 import p2wsh_tags, solver
 from qsb2.tx import Input, Tx, parse_tx
@@ -612,7 +612,20 @@ def main():
             assert os.path.exists(os.path.join(path + '.jobs', 'x.qsbjob'))
             jf.stop()
             assert os.listdir(root) == []
-        home = JobFolder(os.path.join(tmp, 'net', 'jobs'), made=True)     # the default, in the network's folder
+        # a vault is signed by one process at a time: its lock, by a name, in the folder both share; it goes after
+        with jf.signing(0, 'abc'):
+            assert os.listdir(root).count('vault-abc.lock') == 1
+            refused(lambda: JobFolder(root).signing(0, 'abc').__enter__(), 'another copy of the wallet is signing that vault')
+            with JobFolder(root).signing(1, 'def'):
+                pass
+        with JobFolder(root).signing(0, 'abc'):
+            pass
+        assert os.listdir(root) == []
+        # a folder in memory is one on a tmpfs: /dev/shm on Linux, never one on a disk
+        assert memory_folder(['/proc', None, os.path.join(tmp, 'nowhere')]) is None
+        if os.path.isdir('/dev/shm'):
+            assert memory_folder(['/dev/shm']) == f'/dev/shm/pqsbw-jobs-{os.getuid()}'
+        home = JobFolder(os.path.join(tmp, 'net', 'jobs'), made=True)     # with none, in the network's folder
         with home.signing(0) as path:
             assert os.stat(home.root).st_mode & 0o777 == 0o700 and os.path.dirname(os.path.dirname(path)) == home.root
         # and nothing is signed with a folder of jobs that is not there, a link, or one other users can read, nor

@@ -9,10 +9,10 @@ import json
 import os
 import sys
 
-from . import VERSION, bip39
-from .chain import Bitcoind, ChainError, connect, default_source
+from . import PQSB_APP, PQSB_COMMIT, VERSION, bip39, qsb2_changed
+from .chain import Bitcoind, ChainError, check_network, connect, default_source
 from .config import NETWORKS, TEST_NETWORKS, Config, ConfigError
-from .core.store import JobFolder, write_private
+from .core.store import job_folder, memory_folder, write_private
 from .wallet import (HIGH_FEE_RATE, HIGH_FEE_SHARE, HIGH_FEE_TIMES, Wallet, WalletError, fingerprint, payments_of,
                      plan_id)
 
@@ -37,7 +37,8 @@ def _wallet(a):
     has)."""
     d, c = _datadir(a), Config(a.network)
     node = _node(d, a.network)
-    jobs = JobFolder(c.jobs) if c.jobs else JobFolder(os.path.join(d, 'jobs'), made=True)
+    check_network(node, a.network)
+    jobs = job_folder(c.jobs, d)
     jobs.clean()                                # job files a signing left when its command died
     w = Wallet(a.network, node, _words(), node.first_block() if a.birth is None else a.birth, jobs)
     print(f'wallet {w.fingerprint}: if that is not the fingerprint you wrote down, a word is wrong', file=sys.stderr)
@@ -193,6 +194,36 @@ def cmd_dev(a):
         print(node.call('getnewaddress', wallet='faucet'))
 
 
+def cmd_doctor(a):
+    """Whether this machine has what the wallet needs, each on a line; it asks for no words and signs nothing."""
+    from qsb2 import check, solver
+    bad = []
+
+    def say(what, ok, text):
+        print(f"{'ok ' if ok else 'BAD'}  {what}: {text}")
+        if not ok:
+            bad.append(what)
+    print(f'pqsb-wallet {VERSION}, on {a.network}; PQSB in {PQSB_APP}')
+    changed = qsb2_changed()
+    say('qsb2', not changed, '; '.join(changed) or f'the files of PQSB {PQSB_COMMIT[:7]}')
+    path = solver.default_solver()
+    say('solver', path, path or 'not built: run solver/build.sh in PQSB')
+    say('verifier', os.path.exists(check.VERIFIER), check.VERIFIER if os.path.exists(check.VERIFIER) else
+        'not built: run cargo build --release in PQSB\'s verifier/ (nothing is signed without it)')
+    c, d = Config(a.network), _datadir(a)
+    jobs = c.jobs or memory_folder()
+    say('job files', jobs, f'{jobs}, {"named in the config" if c.jobs else "in memory"}' if jobs else
+        f'no folder in memory: they would go to the disk, under {d}')
+    try:
+        node = _node(d, a.network)
+        check_network(node, a.network)
+        say('chain', True, f'{node.describe()}, at block {node.tip()}')
+    except ChainError as x:
+        say('chain', False, str(x))
+    if bad:
+        sys.exit(f'error: not right: {", ".join(bad)}')
+
+
 def main():
     p = argparse.ArgumentParser(prog='pqsbw', description=f'a PQSB wallet, {VERSION}')
     p.add_argument('--network', default=os.environ.get('PQSBW_NETWORK', 'regtest'), choices=NETWORKS)
@@ -221,7 +252,13 @@ def main():
     s = sub.add_parser('serve', help='the web page'); s.add_argument('--port', type=int); s.set_defaults(f=cmd_serve)
     s = sub.add_parser('dev', help='regtest: fund ADDR SATS, mine [N], address')
     s.add_argument('what', choices=('fund', 'mine', 'address')); s.add_argument('args', nargs='*'); s.set_defaults(f=cmd_dev)
+    s = sub.add_parser('doctor', help='whether this machine has what the wallet needs: PQSB, its solver and '
+                                      'verifier, a folder in memory, the chain'); s.set_defaults(f=cmd_doctor)
     a = p.parse_args()
+    changed = qsb2_changed()
+    if changed and a.cmd != 'doctor' and not os.environ.get('PQSBW_QSB2_ANY'):
+        sys.exit(f"error: PQSB's code in {PQSB_APP} is not the one this version was checked with ({'; '.join(changed)}). "
+                 'Nothing runs on it: get the commit the README names, or set PQSBW_QSB2_ANY=1 if you mean to try another')
     try:
         a.f(a)
     except (WalletError, ChainError, ConfigError, ValueError) as e:

@@ -1,5 +1,18 @@
 # Changes
 
+## 0.12.8
+
+- The solver's job files, which hold a vault's secrets while it signs, go to a folder in memory by default
+  (`$XDG_RUNTIME_DIR` or `/dev/shm`, so in Docker too), not to the data folder. Only a machine with no such folder
+  gets them on the disk, with a warning. `PQSBW_JOBS` still names one.
+- A chain server picked in Preferences is named where the 12 words are typed and before signing, with whether the
+  wallet believes it alone. Plain `http://` is taken only for a server on this machine, on a private network or on
+  Tor; elsewhere it takes `https://`. A source on another network opens no wallet.
+- The wallet refuses to run on a copy of PQSB whose `qsb2` files are not the ones it was checked with
+  (`pqsbw/qsb2.sha256`; `PQSBW_QSB2_ANY=1` to try another). New command `doctor`: PQSB, its solver and verifier, the
+  folder in memory and the chain server, each on a line, with no words asked.
+- Two processes of one user (the page and a command) no longer sign the same vault at once.
+
 ## 0.12.7
 
 - A second click on Sign while that wallet is signing no longer says the wallet is busy: a page says the spend is

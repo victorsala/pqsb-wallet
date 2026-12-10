@@ -25,7 +25,8 @@ import weakref
 from http.server import ThreadingHTTPServer
 
 from pqsbw import bip39, web
-from pqsbw.chain import Esplora
+from pqsbw.chain import ChainError, Esplora
+from pqsbw.core.store import memory_folder
 from pqsbw.wallet import GAP, coin_id, fingerprint
 from tests.test_regtest import faucet, fund, mine, node
 
@@ -118,6 +119,7 @@ def main():
     httpd = None
     try:
         os.makedirs(d, mode=0o700)
+        os.environ['XDG_RUNTIME_DIR'] = tmp     # the job files: in memory if tmp is (else /dev/shm), never this user's own
         app = web.App(d, 'regtest', node, default=lambda: node)
         site = web.Site([app], 0)
         web.Handler.site = site
@@ -356,7 +358,7 @@ def main():
         body = c.get('/vault/0')[2]
         assert 'Changed your mind?' in body and 'action="/vault/0/broadcast"' in body, body
         assert 'leave it without sending it, and it is forgotten' in body, body
-        assert os.listdir(d) == ['jobs'] and os.listdir(os.path.join(d, 'jobs')) == []     # nothing of the spend on the disk
+        assert os.listdir(d) in ([], ['jobs']) and os.listdir(app.jobs.root) == []     # nothing of the spend is kept
         W().broadcast(0)
         W().last = None
         mine()
@@ -624,7 +626,10 @@ def main():
         # a stop of the page stops the solver and removes the job files, which hold a vault's secrets: those of its
         # own signings and those a signing that died left; another process's signing keeps its files
         root = app.jobs.root
-        assert root == os.path.join(d, 'jobs') and os.listdir(root) == [] and app.jobs.made
+        # by default they are in memory, where the machine has such a folder, not in the network's folder on the disk
+        mem_root = memory_folder()
+        assert root == (mem_root or os.path.join(d, 'jobs')) and os.listdir(root) == [] and app.jobs.made, (root, mem_root)
+        assert memory_folder([d]) is None or mem_root.startswith(tmp), (d, mem_root)     # a disk folder is no memory
         dead, busy = os.path.join(root, 'sign-dead'), os.path.join(root, 'sign-busy')
         for jd in (dead, busy):
             os.makedirs(os.path.join(jd, '9.jobs'), mode=0o700)
@@ -673,6 +678,15 @@ def main():
             assert 'name="chain_regtest" value="esplora"' not in body and 'name="chain_regtest" value="bitcoind"' in body, body
             assert 'whoever can open this page can change it' in body and not re.search(r'name="p\d', body), body
             before = W().scan()['total']
+            # plain http only for a server of this machine, of one's own network or of Tor: refused before any connection
+            for far in ('http://example.com/api', 'http://8.8.8.8:3000'):
+                code, _, body = chain({'chain': 'esplora', 'esplora': far})
+                assert code == 200 and 'Over plain http:// only a server on this machine' in body, body
+                body = chain({'chain': 'bitcoind', 'rpc': far, 'rpc_user': 'u', 'rpc_password': 'x'})[2]
+                assert 'Over plain http:// only a server on this machine' in body and app.node is node, body
+            assert all(web.chain.plain_ok(u) for u in ('http://localhost:3000', 'http://192.168.1.5/api', 'http://bitcoind:8332',
+                                                       'http://umbrel.local:3002', 'http://abcdef.onion/api', 'http://[::1]:8332'))
+            assert not os.path.exists(os.path.join(d, 'config.json'))
             code, _, body = chain({'chain': 'esplora', 'esplora': 'http://127.0.0.1:9'})
             assert code == 200 and 'Could not connect, so nothing changed' in body and 'value="http://127.0.0.1:9"' in body, body
             assert 'name="chain_regtest" value="esplora" checked' in body and not c.set, (c.set, body)   # nothing saved at all
@@ -732,6 +746,10 @@ def main():
             assert chain({'chain': 'esplora', 'esplora': fake.url, 'esplora_mine': 'yes'})[0] == 303
             assert json.load(open(os.path.join(d, 'config.json')))['esplora_mine'] is True and app.node.mine
             assert 'Marked as your own server' in c.get('/preferences')[2]
+            # a server picked in Preferences is named where the words are typed, and whether it is believed alone
+            body = Client(site).get('/open')[2]
+            assert (f'Not the default: it reads the regtest chain from Esplora, {fake.url}, as picked in Preferences.'
+                    ' Before signing, the wallet asks nobody else about the coin.') in html.unescape(body), body
             seen = 'a link to mempool.space tells mempool.space which transaction you look at'
             app.network = 'signet'          # a source of one's own sees nothing: History says what a link tells
             assert seen in c.get('/history')[2]
@@ -742,6 +760,16 @@ def main():
             assert (code, where) == (303, '/?done=chain') and app.node is node
             assert not os.path.exists(os.path.join(d, 'config.json'))
             assert chain({'chain': 'default'})[:2] == (303, '/?done=saved') and app.node is node
+            assert 'Not the default' not in Client(site).get('/open')[2]
+            # a source of another network opens no wallet: its block 0 is looked at once for each source
+            app.network, app._on = 'signet', None
+            try:
+                app.open(bip39.new_phrase())
+                raise AssertionError('a regtest node opened a signet wallet')
+            except ChainError as x:
+                assert 'is on regtest, not on signet' in str(x), x
+            finally:
+                app.network = 'regtest'
         finally:
             fake.close()
             app.network = 'regtest'
@@ -750,6 +778,7 @@ def main():
         # another network, picked in Preferences: one wallet a browser, so it closes the one open
         sd = os.path.join(tmp, 'signet')
         site.apps['signet'] = web.App(sd, 'signet', Syncing(node, False))
+        site.apps['signet']._on = site.apps['signet'].node      # the regtest node stands for signet's here: not looked at
         body = c.get('/preferences')[2]
         assert 'name="net" value="signet"' in body and 'offers only' not in body, body
         assert 'coins have no value</span>' in body and 'Changing the network closes the wallet.' in body, body
@@ -779,6 +808,7 @@ def main():
         # mainnet: real bitcoin. A band on every page, a box to tick before a wallet is made or opened, bc1 addresses
         md = os.path.join(tmp, 'mainnet')
         site.apps['mainnet'] = web.App(md, 'mainnet', Syncing(node, False))
+        site.apps['mainnet']._on = site.apps['mainnet'].node    # as with signet above
         body = c.get('/preferences')[2]
         assert 'real bitcoin, with a wallet nobody has audited' in body
         assert re.findall(r'name="net" value="(\w+)"', body) == ['regtest', 'signet', 'mainnet'], body     # from play to real

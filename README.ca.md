@@ -145,8 +145,9 @@ La configuració (el node, la carpeta de dades, el port, l'idioma...) va per var
 Cap cartera: ni les paraules, ni una comprovació de les paraules, ni les adreces, ni les despeses. A `$PQSBW_DATA/`
 (carpeta 700, fitxers 600), res.
 A `$PQSBW_DATA/<xarxa>/`, `config.json` si s'ha triat un servidor de la cadena per a aquella xarxa a Preferències. Mentre
-un vault signa, els fitxers del cercador, que en tenen els secrets, són a `jobs/sign-*/` d'aquesta carpeta, o a
-`PQSBW_JOBS` si hi és (una carpeta en memòria, com una de `/run`), i després s'esborren.
+un vault signa, els fitxers del cercador, que en tenen els secrets, són en una carpeta en memòria (`PQSBW_JOBS` si hi és; si no, `pqsbw-jobs-<uid>` a `$XDG_RUNTIME_DIR` o a `/dev/shm`),
+i després s'esborren. Només si la màquina no en té cap van a `jobs/sign-*/` d'aquesta carpeta, al disc, i la cartera
+ho avisa en arrencar.
 
 Fins a la 0.9.2, la carpeta de cada xarxa guardava la seva cartera: `wallet.json`, `state.json`, `vaults/` i, fins a
 la 0.8.9, `seed.json` amb les paraules en clar. Aquesta versió no en llegeix cap, i la pàgina ho diu quan arrenca. Un cop

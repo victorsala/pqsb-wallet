@@ -41,7 +41,7 @@ from .chain import ChainError
 from .config import BACKUP_ESPLORA, DEFAULT_ESPLORA, TEST_NETWORKS
 from .i18n import (LANGS, UNITS, amount, amount_input, amount_n, count, day_label, lang, num, parse_amount, plural,
                    set_lang, set_unit, short_when, t, unit, unit_code)
-from .core.store import JobFolder, old_wallet, write_private
+from .core.store import job_folder, old_wallet, write_private
 from .wallet import (GAP, HIGH_FEE_TIMES, RESTORE_GAP, Unpaid, Wallet, WalletError, coin_id, fingerprint, payments_of,
                      plan_id)
 
@@ -168,12 +168,13 @@ class App:
     """One network: its folder (the chain server picked in Preferences, config.json, and by default the solver's job
     files), its chain source (pqsbw/chain.py) and the wallets open on it now. No wallet is kept: a browser opens one
     with its words (open), and it goes once no browser has it. default: makes the source of the config, for
-    Preferences to go back to; with none, the page cannot change the source. jobs: a folder in memory for the solver's
-    job files (JobFolder); by default, jobs/ in the folder."""
+    Preferences to go back to; with none, the page cannot change the source. jobs: the folder the config names for the
+    solver's job files; by default one in memory, or else jobs/ in the folder (store.job_folder)."""
     def __init__(self, datadir, network, node, default=None, jobs=None):
         self.dir, self.network, self.node, self.default = datadir, network, node, default
-        self.jobs = JobFolder(jobs) if jobs else JobFolder(os.path.join(datadir, 'jobs'), made=True)
+        self.jobs = job_folder(jobs, datadir)
         self.lock = threading.Lock()
+        self._on = None                     # the source whose block 0 was checked (open)
         self.signing = {}                   # a wallet's name (Wallet.check): the vault it is signing now, for a second click
         self.wallets = weakref.WeakValueDictionary()   # a name of the words (Wallet.check): the wallet open with them
         self.jobs.clean()                   # job files a signing left when the page died
@@ -182,7 +183,10 @@ class App:
     def open(self, phrase, birth=0):
         """The wallet of these words, its coins read from block `birth` on: the one open with them already, in any
         browser (two browsers never sign one vault twice), or a new one. ValueError if they are not 12 words of
-        BIP39."""
+        BIP39; ChainError if the chain source is on another network."""
+        if self._on is not self.node:       # once for each source: one of another chain shows nothing true
+            chain.check_network(self.node, self.network)
+            self._on = self.node
         w = Wallet(self.network, self.node, phrase, birth, self.jobs)
         got = self.wallets.get(w.check)
         if got is not None:
@@ -642,6 +646,16 @@ class Handler(BaseHTTPRequestHandler):
                 f'{close}<p class="hint">pqsb-wallet {e(VERSION)}</p>')
         self._page(t('Preferences'), body)
 
+    def _source_note(self):
+        """Said where words are typed and before signing, when the chain is not read from the config's source but
+        from one picked in Preferences (by anyone who could open this page): which, and whether it is believed alone."""
+        a = self.app
+        if not chain.own_settings(a.dir).get('chain'):
+            return ''
+        alone = not [s for s in chain.witnesses(a.node, a.network) if s not in chain.sources(a.node)]
+        return (f'<p class="note">{e(t("Not the default: it reads the {net} chain from {where}, as picked in Preferences.", net=a.network, where=a.node.describe()))}'
+                + (e(t(' Before signing, the wallet asks nobody else about the coin.')) if alone else '') + '</p>')
+
     def _chain_form(self, a, typed):
         """Where the network of a reads the chain, and the fields to change it (when the page may), for the one form
         of Preferences: each field's name ends with the network, as only the ticked network's are read."""
@@ -704,6 +718,7 @@ class Handler(BaseHTTPRequestHandler):
         if not a.default or kind not in ('default', 'esplora', 'bitcoind'):
             return None
         url = re.compile(r'https?://[^\s<>"]+')
+        plain = t('Over plain http:// only a server on this machine, on your own network or on Tor (.onion) is read: anyone in between could change what it says. Use https://.')
         if kind == 'esplora':
             public = [u for u in (DEFAULT_ESPLORA.get(n), BACKUP_ESPLORA.get(n)) if u]
             if f.get(f'esplora_pick_{n}') in public:            # one of the network's public servers, ticked: never one's own
@@ -715,6 +730,8 @@ class Handler(BaseHTTPRequestHandler):
                 return None
             if not url.fullmatch(own['esplora']):
                 return t('The Esplora server is an address that starts with https:// (or http://).')
+            if not own['esplora'].startswith('https://') and not chain.plain_ok(own['esplora']):
+                return plain
         elif kind == 'bitcoind':
             own = {'chain': 'bitcoind', 'rpc': f.get(f'rpc_{n}', '').strip(), 'rpc_user': f.get(f'rpc_user_{n}', '').strip(),
                    'rpc_password': f.get(f'rpc_password_{n}', '')}
@@ -722,6 +739,8 @@ class Handler(BaseHTTPRequestHandler):
                 return None                 # the password is never written back to the page: blank keeps the one it has
             if not url.fullmatch(own['rpc']) or not own['rpc_user'] or not own['rpc_password']:
                 return t('Your node needs its address (http://...), a user and a password.')
+            if not own['rpc'].startswith('https://') and not chain.plain_ok(own['rpc']):
+                return plain
         elif was == 'default':
             return None
         else:
@@ -926,7 +945,7 @@ class Handler(BaseHTTPRequestHandler):
         hint = (t('This node is pruned: it only keeps the blocks from {first} on. A wallet with money received earlier '
                   'would need an unpruned node.', first=count(first)) if first else t('From block 0 it reads everything.'))
         err = f'<p class="note">{e(error)}</p>' if error else ''
-        body = (f'<h1>{e(t("Open a wallet"))}</h1>{note}<p class="mut">'
+        body = (f'<h1>{e(t("Open a wallet"))}</h1>{note}{self._source_note()}<p class="mut">'
                 f'{e(t("Type your 12 words, by hand. The wallet is read from the chain, and this server keeps nothing of it: it forgets it when you close it, or after 30 minutes unused."))}</p>{err}'
                 f'<form method="post" action="/open">{self._csrf()}<div class="card">'
                 f'<label class="f">{e(t("The 12 words"))}</label><textarea class="words-in" name="words" autocomplete="off" '
@@ -1211,7 +1230,7 @@ class Handler(BaseHTTPRequestHandler):
                 f'<div class="item"><span class="ic out">%</span><span class="t">{e(t("Fee"))}</span><span class="amt r">{amount_n(p["fee"])}</span>'
                 f'<span class="d">{e(t("{r} sat/vB, up to {n} vB", r=num(p["fee_rate"]), n=count(p["most_vsize"])) if not p["change_to_fee"] else t("{r} sat/vB with the change, {n} vB", r=num(round(p["paid_rate"], 1)), n=count(p["most_vsize"])))}</span></div>{left}</div>'
                 f'<div class="hero"><div class="k">{e(t("Leaves the wallet"))}</div><div class="v">{amount_n(p["amount"] + p["fee"])}<small>{unit()}</small></div></div>'
-                f'{dropped}{high}{low}'
+                f'{dropped}{high}{low}{self._source_note()}'
                 f'<p class="note">{t("A vault is signed <b>only once</b>. Once signed, this spend is the only one it will have: if you do not send it, the money stays in the vault but you cannot make any other.")}</p>'
                 f'<form method="post" action="/send/{i}/sign">{self._csrf()}{signs}'
                 f'<p class="mut">{e(t("To sign, type these three of your 12 words."))}</p>{self._ask(self._three(keep=error is not None), error)}{box}'

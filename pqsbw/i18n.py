@@ -242,6 +242,12 @@ CA = {
     'Save': 'Desa',
     'Connect': 'Connecta',
     'Connected: it reads the chain from {where}.': 'Connectada: ara llegeix la cadena des de: {where}.',
+    'Not the default: it reads the {net} chain from {where}, as picked in Preferences.':
+        'No és la de per defecte: llegeix la cadena de {net} des de {where}, com s’ha triat a Preferències.',
+    ' Before signing, the wallet asks nobody else about the coin.':
+        ' Abans de signar, la cartera no ho pregunta a ningú més.',
+    'Over plain http:// only a server on this machine, on your own network or on Tor (.onion) is read: anyone in between could change what it says. Use https://.':
+        'Per http:// sense xifrar només es llegeix un servidor d’aquesta màquina, de la teva xarxa o de Tor (.onion): qui sigui pel mig podria canviar el que diu. Fes servir https://.',
     'It reads the {net} chain from {where}.': 'Llegeix la cadena de {net} des de: {where}.',
     'That server is on {on}, not on {net}, so nothing changed.': "Aquest servidor és de {on}, no de {net}, i no s'ha canviat res.",
     'another chain': 'una altra cadena',

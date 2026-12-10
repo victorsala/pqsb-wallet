@@ -24,6 +24,7 @@ connect() makes the source of a wallet: its folder's config.json if that names o
 else the config's (pqsbw/config.py).
 """
 import base64
+import ipaddress
 import http.client
 import json
 import math
@@ -463,6 +464,27 @@ def witnesses(node, network):
 def network_of(node):
     """The network a source is on, from its block 0 (mainnet, testnet3, testnet4, signet, regtest), or None."""
     return GENESIS.get(node.genesis())
+
+
+def check_network(node, network):
+    """ChainError unless the source is on `network` (its block 0): a server of another chain would show coins that
+    are not there, or hide the ones that are."""
+    on = network_of(node)
+    if on != network:
+        raise ChainError(f'{node.describe()} is on {on or "another chain"}, not on {network}: nothing is read from it')
+
+
+def plain_ok(url):
+    """Whether a server at url may be read over plain http: one on this machine, on a network of one's own (a
+    private address, a name with no dot or one that ends in .local) or on Tor. Anywhere else, whoever is in between
+    could change what it says."""
+    host = urllib.parse.urlsplit(url).hostname or ''
+    if host == 'localhost' or host.endswith(('.localhost', '.local', '.onion')) or not set(host) & set('.:'):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return False
 
 
 def source(network, chain, esplora=None, rpc=None, cookie=None, rpc_user=None, rpc_password=None, esplora_mine=False):

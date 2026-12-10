@@ -113,10 +113,15 @@ with the same words would have its vaults spent): new words (`bip39.new_phrase()
 - **The change never lands on a vault of this wallet that a spend pays** (`_paid_vaults`, in `_reserved` and in
   `spend`), and goes to the fee only below the cost of its own spend at `LEAST_RATE`.
 - **The solver's job files hold secrets.** Each signing gets a folder of its own (`JobFolder.signing`: `sign-*/`,
-  under `jobs`, `PQSBW_JOBS`, a folder in memory, or `jobs/` in the network's data folder), holds a lock on it while it
-  signs, and removes it after. `JobFolder.clean` removes the folders of dead signings (lock free, or no lock and older
+  under `jobs`, `PQSBW_JOBS`; else a folder in memory found by `store.memory_folder`; only with none, `jobs/` in the
+  network's data folder, with a warning), holds a lock on it while it signs, and removes it after. It also holds a
+  lock named after the vault's script, so two processes of one user never sign one vault at once. `JobFolder.clean` removes the folders of dead signings (lock free, or no lock and older
   than `STALE`), when the page starts and on SIGTERM (`web.stop_signing`, which also stops the solver). The root is
   checked (a folder, not a link, this user's alone) before each signing, ahead of any reservation. Keep all of it.
+- **PQSB's code is checked before anything runs.** `pqsbw/qsb2.sha256` lists the `qsb2` files the wallet loads, at
+  `PQSB_COMMIT` (`pqsbw/__init__.py`); `__main__` refuses a changed one (`qsb2_changed`), except for `doctor`. Moving
+  to another PQSB commit means: the Dockerfile's `PQSB_COMMIT`, that constant, the README, and the list made again
+  (`cd $PQSB_APP && sha256sum qsb2/<each file listed>`), after the vectors and the tests pass on it.
 - **The derivation `pqsb-wallet/v1` never changes.** `tests/vectors.json` freezes it; a change that breaks the
   vectors is a new scheme, not a fix. It does not use BIP32, so other wallets do not see these vaults.
 - **Nothing of a wallet on any disk**: not the words, not a check of them, not its state or its spends. Only the

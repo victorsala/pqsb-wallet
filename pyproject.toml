@@ -23,7 +23,7 @@ pqsbw = "pqsbw.__main__:main"
 packages = ["pqsbw", "pqsbw.core"]
 
 [tool.setuptools.package-data]
-pqsbw = ["style.css", "english.txt"]
+pqsbw = ["style.css", "english.txt", "qsb2.sha256"]
 
 [tool.setuptools.dynamic]
 version = { attr = "pqsbw.VERSION" }

@@ -92,7 +92,6 @@ class Wallet:
         self.check = words_check(self._seed)
         self._locks = {}
         self.last = None                        # the last scan
-        self._signing = set()                   # the vaults this process is signing now
         self._whole = set()                     # the vaults seen to hold nothing before block `birth`
 
     @property
@@ -169,14 +168,6 @@ class Wallet:
 
     def _records(self):
         return self.store.records()
-
-    @contextlib.contextmanager
-    def _signs(self, i):
-        self._signing.add(i)
-        try:
-            yield
-        finally:
-            self._signing.discard(i)
 
     # ------------------------------------------------------------ the chain
     def scan(self, deep=False):
@@ -610,7 +601,7 @@ class Wallet:
         the plan made now must be the same. high_fee_ok: a yes to a high fee (plan's high_fee). coin: as in plan;
         left_ok: a yes to leaving the vault's other coins there for good (plan's left)."""
         lock = self.lock(i)
-        with self.store.vault_lock(i), self._signs(i), contextlib.ExitStack() as held:
+        with self.store.vault_lock(i), contextlib.ExitStack() as held:
             p = self.plan(i, pays, fee_rate, coin)          # again under the lock: nothing signed it meanwhile
             if expect is not None and plan_id(p) != expect:
                 raise WalletError('the spend is not the one you checked: the chain or the fee changed meanwhile. '
@@ -633,8 +624,9 @@ class Wallet:
                 raise WalletError('the chain source gives a funding transaction that does not pay this vault: nothing was signed')
             if self.jobs is None:
                 raise WalletError("no folder for the solver's job files (jobs): nothing was signed")
-            jobs = held.enter_context(self.jobs.signing(i))     # before the change vault is reserved: a folder of
-                                                                # jobs it refuses stops here
+            # before the change vault is reserved: a folder of jobs it refuses, or a vault another process of this
+            # user is signing now (its lock, by a name of its script), stops here
+            jobs = held.enter_context(self.jobs.signing(i, hashlib.sha256(self.spk(i)).hexdigest()[:32]))
             self._second_opinion(i, coin, alone=not p['left'])
             pays_own = self._paid_vaults([o['to'] for o in p['payments']])         # never the change on top of one
             change_vault = self._new_vault(self._reserved() | pays_own) if p['change'] else None   # no limit: this spend pays it

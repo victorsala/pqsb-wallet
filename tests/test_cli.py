@@ -145,6 +145,21 @@ def main():
             os.environ.clear()
             os.environ.update(before)
         print('jobs in the config: ok')
+
+        # doctor: what the wallet needs, with no words; and nothing runs on a PQSB that is not the one it was checked
+        # with, unless asked to
+        from pqsbw import PQSB_APP
+        code, out, err = pqsbw(d, 'doctor')
+        assert code == 0 and 'BAD' not in out and all(f'ok   {k}: ' in out for k in ('qsb2', 'solver', 'verifier', 'job files', 'chain')), (code, out, err)
+        other = os.path.join(tmp, 'pqsb')
+        shutil.copytree(os.path.join(PQSB_APP, 'qsb2'), os.path.join(other, 'qsb2'), ignore=shutil.ignore_patterns('__pycache__'))
+        open(os.path.join(other, 'qsb2', 'tx.py'), 'a').write('\n# changed\n')
+        failed(pqsbw(d, 'receive', words=phrase, env={'PQSB_APP': other}), 'is not the one this version was checked with (qsb2/tx.py')
+        code, out, err = pqsbw(d, 'doctor', env={'PQSB_APP': other})
+        assert code != 0 and 'BAD  qsb2: qsb2/tx.py is not the one of PQSB 3580b12' in out, (code, out, err)
+        code, out, err = pqsbw(d, 'receive', words=phrase, env={'PQSB_APP': other, 'PQSBW_QSB2_ANY': '1'})
+        assert code == 0 and out.startswith('vault '), (code, out, err)
+        print('doctor, and a changed PQSB refused: ok')
         print('all passed')
     finally:
         shutil.rmtree(tmp)

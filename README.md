@@ -112,6 +112,10 @@ export PQSB_APP=/path/to/PQSB/pqai-btc-everything/implementation-app
 python3 -m pqsbw --network signet serve    # reads mempool.space; then open http://pqsbw.localhost:8771
 ```
 
+`python3 -m pqsbw --network signet doctor` says whether the machine has what the wallet needs: PQSB at that commit
+(the wallet refuses to run on changed `qsb2` files, listed in `pqsbw/qsb2.sha256`; `PQSBW_QSB2_ANY=1` to try another
+commit), its solver and verifier, a folder in memory, and a chain server that answers.
+
 `tools/signet.sh start` runs a pruned signet node of your own in `~/signet`, and `tools/regtest.sh start` a regtest
 one (with a faucet: `python3 -m pqsbw dev fund ADDRESS SATS`).
 
@@ -128,7 +132,7 @@ names), else a default. The full list is at the top of [pqsbw/config.py](pqsbw/c
 | `PQSBW_ESPLORA` | `https://mempool.space/signet/api` on signet, `https://blockstream.info/api` on mainnet | the Esplora server |
 | `PQSBW_ESPLORA_MINE` | `false` | `true` for an Esplora server of your own, believed alone; otherwise the default servers are asked too before signing |
 | `PQSBW_DATA` | `~/.local/share/pqsbw` | a folder for each network, of its name: no wallet in it (see [What it keeps on disk](#what-it-keeps-on-disk)) |
-| `PQSBW_JOBS` | none: `jobs/` in the network's folder | a folder in memory (a tmpfs, such as one under `/run`) for the solver's job files, which hold a vault's secrets while it signs, so that they never touch a disk |
+| `PQSBW_JOBS` | a folder in memory it finds itself (`$XDG_RUNTIME_DIR` or `/dev/shm`); only if there is none, `jobs/` in the network's folder, with a warning | a folder in memory (a tmpfs, such as one under `/run`) for the solver's job files, which hold a vault's secrets while it signs, so that they never touch a disk |
 | `PQSBW_RPC`, `PQSBW_COOKIE` | `127.0.0.1` on the network's port; `~/<network>/<network>/.cookie`, else `~/.bitcoin/<network>/.cookie` | your node, for `bitcoind`; or `PQSBW_RPC_USER` and `PQSBW_RPC_PASSWORD` |
 | `PQSBW_PORT` | 8770 regtest, 8771 signet, 8772 mainnet (the network the page opens on) | the page's port |
 | `PQSBW_LISTEN` | `127.0.0.1` | the address the page listens on |
@@ -182,7 +186,9 @@ history: `read -rs W; printf '%s\n' "$W" | python3 -m pqsbw receive; unset W`.
 No wallet: not the words, not a check of them, not its addresses or its spends. In `$PQSBW_DATA/` (mode 700, every
 file 600), nothing. In `$PQSBW_DATA/<network>/`,
 `config.json` if Preferences picked a chain server for that network. While a vault signs, the solver's job files,
-which hold its secrets, are in `jobs/sign-*/` there, or in `PQSBW_JOBS` if set, and go after.
+which hold its secrets, are in a folder in memory (`PQSBW_JOBS` if set, else `pqsbw-jobs-<uid>` in `$XDG_RUNTIME_DIR`
+or `/dev/shm`), and go after. Only a machine with no such folder gets them in `jobs/sign-*/` there, on the disk, and
+the wallet says so when it starts.
 
 Up to 0.9.2 each network's folder held its wallet: `wallet.json`, `state.json`, `vaults/`, and up to 0.8.9
 `seed.json` with the words in clear. This version reads none of them, and the page says so when it starts. Once every

@@ -14,6 +14,7 @@ import fcntl
 import json
 import os
 import stat
+import sys
 import tempfile
 import threading
 import time
@@ -146,6 +147,48 @@ class MemoryStore:
                 self._signing.discard(i)
 
 
+def memory_folder(places=None):
+    """A folder for the solver's job files in the machine's memory, or None if it has none: pqsbw-jobs-<user> in the
+    first of `places` (by default the user's runtime folder, XDG_RUNTIME_DIR, then /dev/shm) that is a folder this
+    user can write in, on a tmpfs. What is written there never touches a disk."""
+    if places is None:
+        places = [os.environ.get('XDG_RUNTIME_DIR'), '/dev/shm']
+    try:
+        with open('/proc/self/mounts') as f:
+            mounts = [x.split()[1:3] for x in f if len(x.split()) >= 3]
+    except OSError:                         # no /proc (not Linux): nothing tells a tmpfs from a disk
+        return None
+    for p in places:
+        if not p or not os.path.isdir(p) or not os.access(p, os.W_OK | os.X_OK):
+            continue
+        real = os.path.realpath(p)
+        on = max((m for m in mounts if real == m[0] or real.startswith(m[0].rstrip('/') + '/')),
+                 key=lambda m: len(m[0]), default=None)
+        if on and on[1] in ('tmpfs', 'ramfs'):
+            return os.path.join(real, f'pqsbw-jobs-{os.getuid()}')
+    return None
+
+
+_warned = []
+
+
+def job_folder(named, datadir):
+    """The JobFolder of a wallet: the folder the config names (jobs), which must be there; else one in memory
+    (memory_folder); else jobs/ in datadir, on the disk, said once on stderr: erasing a file does not take it off a
+    disk."""
+    if named:
+        return JobFolder(named)
+    mem = memory_folder()
+    if mem:
+        return JobFolder(mem, made=True)
+    if not _warned:
+        _warned.append(1)
+        print("warning: no folder in memory found (XDG_RUNTIME_DIR, /dev/shm) for the solver's job files, which hold "
+              f"a vault's secrets while it signs: they go to the disk, under {datadir}, and erasing them does not take "
+              'them off it. Name one in memory with PQSBW_JOBS (jobs)', file=sys.stderr)
+    return JobFolder(os.path.join(datadir, 'jobs'), made=True)
+
+
 class JobFolder:
     """Where PQSB's solver writes its job files while a vault signs: they hold the vault's secrets. Each signing gets a
     folder of its own, sign-<random>, in `root`, holding the lock of a file in it while it signs, and removed after.
@@ -172,17 +215,44 @@ class JobFolder:
         return self.root
 
     @contextlib.contextmanager
-    def signing(self, i):
+    def signing(self, i, vault=None):
         """A folder for one signing of vault i, held while it runs and removed after: yields the path to give the
-        solver (it adds .jobs). WalletError, before anything is signed, if the root is not right."""
-        d = tempfile.mkdtemp(prefix='sign-', dir=self._checked())
-        self._ours.add(d)
+        solver (it adds .jobs). WalletError, before anything is signed, if the root is not right. vault: a name of
+        the vault (a hash of its script), whose lock in the root is held meanwhile: WalletError if another process
+        of this user (the page and a command, say) is signing that vault now."""
+        root = self._checked()
+        with contextlib.ExitStack() as held:
+            if vault:
+                held.enter_context(self._vault_lock(os.path.join(root, f'vault-{vault}.lock')))
+            d = tempfile.mkdtemp(prefix='sign-', dir=root)
+            self._ours.add(d)
+            try:
+                with lock_file(os.path.join(d, 'lock')):
+                    yield os.path.join(d, str(i))
+            finally:
+                self._remove(d)
+                self._ours.discard(d)
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _vault_lock(path):
+        """Hold the lock file at path, and take it away after. The file locked must be the one at path still: another
+        signing may have taken its own away between the open and the lock."""
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
         try:
-            with lock_file(os.path.join(d, 'lock')):
-                yield os.path.join(d, str(i))
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                ours = os.fstat(fd).st_ino == os.stat(path).st_ino
+            except (BlockingIOError, FileNotFoundError):
+                ours = False
+            if not ours:
+                raise WalletError('busy: another copy of the wallet is signing that vault now. Nothing was signed')
+            try:
+                yield
+            finally:
+                os.unlink(path)
         finally:
-            self._remove(d)
-            self._ours.discard(d)
+            os.close(fd)
 
     @staticmethod
     def _remove(d):
