@@ -1,5 +1,11 @@
 # Changes
 
+## 0.12.9
+
+- Docker: the image carries the certificate authorities, without which it could not read any `https://` chain
+  server. `docker compose ... run --rm wallet test` no longer names a test that is gone. The port is one variable:
+  `PQSBW_PORT=8781 docker compose -f docker/compose.yaml up -d`. The README says how to check an install with `doctor`.
+
 ## 0.12.8
 
 - The solver's job files, which hold a vault's secrets while it signs, go to a folder in memory by default

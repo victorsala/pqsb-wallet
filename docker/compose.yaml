@@ -3,13 +3,14 @@
 # point it at another server or at a node of your own. Mainnet is real bitcoin and this wallet is not audited: put in
 # only what you can afford to lose.
 #     docker compose -f docker/compose.yaml up -d --build
-# Then open http://pqsbw.localhost:8771 in a browser on this machine.
+# Then open http://pqsbw.localhost:8771 in a browser on this machine. To check the install:
+#     docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint doctor
 # With your own signet node, in a container too: add -f docker/compose.node.yaml (it takes hours and ~7 GB to sync).
 name: pqsb-wallet
 
 services:
   wallet:
-    image: pqsb-wallet:0.12.8
+    image: pqsb-wallet:0.12.9
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -17,13 +18,13 @@ services:
     environment:
       PQSBW_NETWORK: signet
       PQSBW_NETWORKS: signet,mainnet                 # the networks the page offers (regtest needs a node of its own)
-      PQSBW_PORT: "8771"
-      PQSBW_HOSTS: "pqsbw.localhost:8771"            # as the browser writes it: change it if you change the port
+      PQSBW_PORT: "${PQSBW_PORT:-8771}"              # another port: PQSBW_PORT=8781 docker compose ... up -d
+      PQSBW_HOSTS: "pqsbw.localhost:${PQSBW_PORT:-8771}"     # as the browser writes it
       PQSBW_LANG: en                                 # or ca
     volumes:
       - wallet:/data
     ports:
-      - "127.0.0.1:8771:8771"
+      - "127.0.0.1:${PQSBW_PORT:-8771}:${PQSBW_PORT:-8771}"
     restart: unless-stopped
 
 volumes:

@@ -3,8 +3,8 @@
 #   serve        the wallet's page (the default), for PQSBW_NETWORKS (opening on PQSBW_NETWORK), on PQSBW_LISTEN:PQSBW_PORT
 #   bitcoind     a pruned signet node with block filters, its data in /bitcoin (writes bitcoin.conf the first time);
 #                only with docker/compose.node.yaml: by default the wallet reads a public Esplora server
-#   test         the three test suites, against a regtest node of their own in /tmp
-#   anything else: a command of the wallet, python3 -m pqsbw ... (init, scan, receive, show, send, hex, ...)
+#   test         the four test suites, against a regtest node of their own in /tmp
+#   anything else: a command of the wallet, python3 -m pqsbw ... (doctor, new, scan, receive, show, send, ...)
 set -e
 
 # The solver takes its build with the SHA-256 instructions whenever that file is executable: only where the CPU has
@@ -41,7 +41,7 @@ test)
     unset PQSBW_NETWORK PQSBW_NETWORKS PQSBW_RPC PQSBW_COOKIE PQSBW_RPC_USER PQSBW_RPC_PASSWORD PQSBW_PORT PQSBW_HOSTS
     export REGTEST_DIR=/tmp/regtest PQSBW_DATA=/tmp/pqsbw
     /app/tools/regtest.sh start
-    for t in test_derive test_format test_regtest test_web test_cli; do
+    for t in test_derive test_regtest test_web test_cli; do
         echo "== $t"
         python3 -m "tests.$t"
     done

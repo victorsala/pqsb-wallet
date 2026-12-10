@@ -49,7 +49,14 @@ git clone https://github.com/victorsala/pqsb-wallet.git && cd pqsb-wallet
 docker compose -f docker/compose.yaml up -d --build
 ```
 
-Then open `http://pqsbw.localhost:8771` in a browser on the same machine. There is no key to come in: the first page
+To check the install (PQSB's code, its solver and verifier, a folder in memory, a chain server that answers):
+
+```bash
+docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint doctor
+```
+
+Then open `http://pqsbw.localhost:8771` in a browser on the same machine (if that port is taken, start it with
+another: `PQSBW_PORT=8781 docker compose -f docker/compose.yaml up -d --build`). There is no key to come in: the first page
 is the only door, and it asks for 12 words or makes new ones. The page listens on `127.0.0.1:8771` only, under a name of its own so that its cookie does not go to
 the other services you open as 127.0.0.1 or localhost. Firefox and Chrome know `pqsbw.localhost`; Safari only from macOS 26 (on an older
 macOS, add the line `127.0.0.1 pqsbw.localhost` to `/etc/hosts`).

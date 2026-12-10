@@ -51,7 +51,15 @@ git clone https://github.com/victorsala/pqsb-wallet.git && cd pqsb-wallet
 docker compose -f docker/compose.yaml up -d --build
 ```
 
-Després obre `http://pqsbw.localhost:8771` amb un navegador del mateix ordinador. No cal cap clau per entrar-hi: la
+Per comprovar la instal·lació (el codi de PQSB, el cercador i el verificador, una carpeta en memòria i un servidor de
+la cadena que respon):
+
+```bash
+docker compose -f docker/compose.yaml exec wallet pqsbw-entrypoint doctor
+```
+
+Després obre `http://pqsbw.localhost:8771` amb un navegador del mateix ordinador (si aquest port és ocupat, arrenca-la
+amb un altre: `PQSBW_PORT=8781 docker compose -f docker/compose.yaml up -d --build`). No cal cap clau per entrar-hi: la
 portada és l'única porta, i demana 12 paraules o en fa de noves. La pàgina només escolta a
 `127.0.0.1:8771`, amb un nom propi perquè la seva galeta no vagi als altres serveis que obres com a 127.0.0.1 o
 localhost. Firefox i Chrome

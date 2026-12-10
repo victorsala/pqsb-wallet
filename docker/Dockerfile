@@ -43,7 +43,7 @@ RUN set -e; arch=$(uname -m); \
 
 # ---------------------------------------------------------------- the image
 FROM debian:trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-qrcode procps \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 python3-qrcode procps \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=bitcoin /opt/bitcoin/bin/ /usr/local/bin/
 COPY --from=pqsb /src/pqai-btc-everything/implementation-app /opt/pqsb
