@@ -618,13 +618,15 @@ class Handler(BaseHTTPRequestHandler):
                  if self.w else '')
         body = (f'<h1>{e(t("Preferences"))}</h1>{note}'
                 f'<form method="post" action="/preferences">{self._csrf()}'
+                f'<h2>{e(t("Language"))}</h2>{langs}'
+                f'<h2>{e(t("Unit"))}</h2>{units}<p class="hint">{e(t("Fees are always in sat/vB."))}</p>'
+                f'<button class="btn wide">{e(t("Save"))}</button></form>'
+                f'<form method="post" action="/preferences">{self._csrf()}'
                 f'<h2 id="chain">{e(t("Network and chain server"))}</h2>'
                 f'<p class="mut">{e(t("Pick the network and, under it, where its chain is read from. The same words open another wallet on each network."))}'
                 f' {e(t("Changing the network closes the wallet.") if self.w else t("Changing the network goes back to the first page."))}</p>'
                 f'{nets}{only}'
-                f'<h2>{e(t("Language"))}</h2>{langs}'
-                f'<h2>{e(t("Unit"))}</h2>{units}<p class="hint">{e(t("Fees are always in sat/vB."))}</p>'
-                f'<button class="btn wide">{e(t("Save"))}</button></form>'
+                f'<button class="btn wide">{e(t("Connect"))}</button></form>'
                 f'{close}<p class="hint">pqsb-wallet {e(VERSION)}</p>')
         self._page(t('Preferences'), body)
 
@@ -723,7 +725,8 @@ class Handler(BaseHTTPRequestHandler):
         return own, node
 
     def post_prefs(self, f):
-        """The one form of Preferences: the network, its chain server, the language and the unit. A chain server that
+        """Either form of Preferences: the language and the unit (Save), or the network and its chain server
+        (Connect); what a form does not send stays as it is. A chain server that
         does not answer changes nothing at all. A source that answers is kept in its network's config.json, which wins
         over the config; the default takes that file away. Another network closes the wallet. Saved, it goes home (the
         first page, with no wallet open), which says so."""

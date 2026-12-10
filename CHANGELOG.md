@@ -1,5 +1,10 @@
 # Changes
 
+## 0.12.4
+
+- Preferences in three blocks: the language and the unit, with Save; the network and its chain server, with
+  Connect; and, with a wallet open, the wallet, with Close. Save and Connect both go home.
+
 ## 0.12.3
 
 - Preferences no longer offers 'An Esplora server' on regtest: it is this machine's own chain, and no public server

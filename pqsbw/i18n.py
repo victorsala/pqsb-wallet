@@ -218,6 +218,7 @@ CA = {
     'Unit': 'Unitat',
     'Fees are always in sat/vB.': 'Les comissions sempre van en sat/vB.',
     'Save': 'Desa',
+    'Connect': 'Connecta',
     'Connected: it reads the chain from {where}.': 'Connectada: ara llegeix la cadena des de: {where}.',
     'It reads the {net} chain from {where}.': 'Llegeix la cadena de {net} des de: {where}.',
     'That server is on {on}, not on {net}, so nothing changed.': "Aquest servidor és de {on}, no de {net}, i no s'ha canviat res.",

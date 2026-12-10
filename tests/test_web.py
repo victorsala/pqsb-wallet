@@ -146,7 +146,12 @@ def main():
         body = c.get('/preferences')[2]
         assert 'name="lang" value="ca"' in body and 'action="/lock"' not in body and 'offers only regtest' in body, body
         assert 'name="chain_regtest"' in body and 'action="/preferences/chain"' not in body, body      # one form, one Save
-        assert body.count('<form ') == 1 and body.count('<button') == 1 and '>Save</button>' in body, body
+        # three blocks: language and unit with Save, then the network and its chain server with Connect (and, with a
+        # wallet open, the wallet with Close)
+        assert body.count('<form ') == 2 and body.count('<button') == 2, body
+        assert re.search(r'name="lang".*name="unit".*>Save</button></form>.*name="net".*name="chain_regtest".*>Connect</button></form>', body, re.S), body
+        assert c.post('/preferences', {'lang': 'en', 'unit': 'sats'})[:2] == (303, '/?done=saved') and 'Preferences saved.' in c.get('/?done=saved')[2]
+        assert c.post('/preferences', {'net': 'regtest', 'chain_regtest': 'default'})[:2] == (303, '/?done=saved')
         assert '<div class="sub">' in body and 'goes back to the first page' in body, body
         for path in ('/vaults', '/close', '/import', '/receive'):
             assert c.get(path)[:2] == (303, '/'), path
