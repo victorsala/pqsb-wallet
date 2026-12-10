@@ -13,7 +13,8 @@ from . import VERSION, bip39
 from .chain import Bitcoind, ChainError, connect, default_source
 from .config import NETWORKS, TEST_NETWORKS, Config, ConfigError
 from .core.store import JobFolder, write_private
-from .wallet import HIGH_FEE_RATE, HIGH_FEE_SHARE, HIGH_FEE_TIMES, Wallet, WalletError, payments_of, plan_id
+from .wallet import (HIGH_FEE_RATE, HIGH_FEE_SHARE, HIGH_FEE_TIMES, Wallet, WalletError, fingerprint, payments_of,
+                     plan_id)
 
 
 def _datadir(a):
@@ -38,7 +39,9 @@ def _wallet(a):
     node = _node(d, a.network)
     jobs = JobFolder(c.jobs) if c.jobs else JobFolder(os.path.join(d, 'jobs'), made=True)
     jobs.clean()                                # job files a signing left when its command died
-    return Wallet(a.network, node, _words(), node.first_block() if a.birth is None else a.birth, jobs)
+    w = Wallet(a.network, node, _words(), node.first_block() if a.birth is None else a.birth, jobs)
+    print(f'wallet {w.fingerprint}: if that is not the fingerprint you wrote down, a word is wrong', file=sys.stderr)
+    return w
 
 
 def sats(v):
@@ -56,6 +59,7 @@ def cmd_new(a):
           f'{birth} too, and it reads the chain from there, faster', file=sys.stderr)
     print('the 12 words' + (' (a test network):' if a.network in TEST_NETWORKS else ' (write them down by hand):'),
           bip39.normalize(phrase))
+    print(f'its fingerprint: {fingerprint(bip39.seed(phrase))}')
     print(f'its first block: {birth}')
 
 
@@ -106,7 +110,7 @@ def _pays(items):
 def cmd_send(a):
     w = _wallet(a)
     pays = _pays(a.pays)
-    p = w.plan(a.vault, pays, a.fee_rate)
+    p = w.plan(a.vault, pays, a.fee_rate, a.coin)
     for o in p['payments']:
         print(f"  pay {sats(o['amount'])} to {o['to']}")
     paid = f", {p['paid_rate']:.1f} paid with the change" if p['change_to_fee'] else ''
@@ -115,6 +119,13 @@ def cmd_send(a):
     if p['change_to_fee']:
         print(f"  the change, {sats(p['change_to_fee'])} sats, could not pay for its own spend even at 1 sat/vB: it goes to the fee")
     yes = ('y', 's', 'yes', 'si', 'sí')
+    left_ok = a.leave_rest
+    if p['left']:
+        print(f"  the other coins of vault {a.vault}, {sats(p['left'])} sats, stay there: this wallet cannot spend them")
+        if not left_ok and not a.yes:
+            left_ok = input('leave them there for good? [y/N] ').strip().lower() in yes
+        if not left_ok:
+            sys.exit('not signed: leaving coins in the vault takes --leave-rest, or a yes')
     ok = a.high_fee_ok
     if p['high_fee']:
         print(f"  a high fee: {', '.join(k for k, _ in p['high_fee'])} (more than {HIGH_FEE_SHARE:.0%} of what leaves the "
@@ -127,7 +138,7 @@ def cmd_send(a):
         what = 'sign it?' if a.no_send else 'sign and send it?'
         if input(f'{what} a vault is signed once [y/N] ').strip().lower() not in yes:
             sys.exit('not signed')
-    r = w.spend(a.vault, pays, p['fee_rate'], log=print, expect=plan_id(p), high_fee_ok=ok)
+    r = w.spend(a.vault, pays, p['fee_rate'], log=print, expect=plan_id(p), high_fee_ok=ok, coin=a.coin, left_ok=left_ok)
     print(f"signed {r['txid']}: {r['vsize']:,} vB, {r['tries']:,} tries in {r['seconds']} s")
     if r['change_vault'] is not None:
         print(f"change: {sats(r['change'])} sats to vault {r['change_vault']}, {w.address(r['change_vault'])}")
@@ -202,6 +213,8 @@ def main():
     s.add_argument('--fee-rate', type=float); s.add_argument('--yes', action='store_true')
     s.add_argument('--high-fee-ok', action='store_true', help='sign even with a high fee (see plan)')
     s.add_argument('--no-send', action='store_true', help='print its hex instead, to send from a node of your own')
+    s.add_argument('--coin', metavar='TXID:VOUT', help='of a vault paid more than once, the one coin to spend (see show)')
+    s.add_argument('--leave-rest', action='store_true', help="with --coin: yes, the vault's other coins stay there for good")
     s.set_defaults(f=cmd_send)
     s = sub.add_parser('lock-json', help="a vault as PQSB's lock.json, written 600")
     s.add_argument('vault', type=int); s.add_argument('out'); s.set_defaults(f=cmd_lock_json)

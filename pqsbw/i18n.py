@@ -143,11 +143,39 @@ CA = {
     'Spent': 'Gastada',
     'the spend is confirmed: this vault is no longer used': 'la despesa és confirmada: aquest vault ja no es fa servir',
     'Paid twice': 'Repetida',
-    'it got more than one payment: this version only spends vaults with one':
-        "ha rebut més d'un pagament: aquesta versió només gasta vaults amb un",
+    'it got more than one payment: its one spend can take only one of them':
+        "ha rebut més d'un pagament: la seva única despesa només en pot agafar un",
     'Exposed': 'Exposada',
-    'it got money after its spend was signed: its openings are already public':
-        'ha rebut diners després de signar-ne la despesa: les obertures ja són públiques',
+    'it holds a payment its one spend does not take: this wallet cannot spend it':
+        'hi ha un pagament que la seva única despesa no agafa: aquesta cartera no el pot gastar',
+    # the fingerprint of a wallet
+    'The fingerprint of this wallet: the same 12 words always show the same one. If it is not the one you wrote down, a word is wrong: close it and type them again.':
+        "L'empremta d'aquesta cartera: les mateixes 12 paraules donen sempre la mateixa. Si no és la que vas apuntar, hi ha una paraula malament: tanca-la i torna-les a escriure.",
+    'Fingerprint of this wallet': "Empremta d'aquesta cartera",
+    'Write it down next to the words. It is no secret. Every time you open the wallet it shows at the top: if you see another one, a word was typed wrong.':
+        "Apunta-la al costat de les paraules. No és cap secret. Cada cop que obris la cartera surt a dalt: si en veus una altra, has escrit malament alguna paraula.",
+    'This wallet has never received anything. If you expected money here, a word may be wrong: is <b class="mono">{fp}</b> the fingerprint you wrote down?':
+        'Aquesta cartera no ha rebut mai res. Si hi esperaves diners, potser hi ha una paraula malament: <b class="mono">{fp}</b> és l\'empremta que vas apuntar?',
+    # money that cannot be spent, and a vault paid more than once
+    '{x} of it cannot be spent': '{x} no es poden gastar',
+    'paid {n} times: only one payment can be spent, {x} stay':
+        "pagat {n} cops: només se'n pot gastar un pagament, {x} s'hi queden",
+    'Payment of {when}': 'Pagament del {when}',
+    'Which payment to spend': 'Quin pagament vols gastar',
+    'This vault was paid {n} times, and a vault can be signed only once: its spend takes one payment. The others stay in the vault for good: this wallet cannot spend them.':
+        "Aquest vault ha rebut {n} pagaments, i un vault només es pot signar un cop: la despesa n'agafa un. Els altres es queden al vault per sempre: aquesta cartera no els pot gastar.",
+    '{n} more payment is not confirmed yet: it cannot be picked.': 'Hi ha {n} pagament més sense confirmar: encara no es pot triar.',
+    '{n} more payments are not confirmed yet: they cannot be picked.': 'Hi ha {n} pagaments més sense confirmar: encara no es poden triar.',
+    '<b>2. Addresses and amounts.</b> Leave an amount blank for that address to take everything left of the payment you pick, with no change.':
+        "<b>2. Adreces i imports.</b> Deixa un import en blanc perquè aquella adreça s'endugui tot el que quedi del pagament que triïs, sense canvi.",
+    'Where it goes': 'On va',
+    'Stays in vault {i}': 'Es queda al vault {i}',
+    'its other payments: they cannot be spent': 'els altres pagaments: no es poden gastar',
+    'I understand that the other {x} of vault {i} stay there and this wallet cannot spend them.':
+        "Entenc que els altres {x} del vault {i} s'hi queden i que aquesta cartera no els pot gastar.",
+    '<b>3. Review it.</b> The payment you picked of vault {i} holds {x}:':
+        '<b>3. Revisa-ho.</b> El pagament que has triat del vault {i} té {x}:',
+    'Send one of its payments': 'Envia un dels seus pagaments',
     'ALERT': 'ALERTA',
     'spent by a transaction other than the one this wallet signed':
         'gastat per una transacció diferent de la que aquesta cartera va signar',

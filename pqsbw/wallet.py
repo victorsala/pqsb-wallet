@@ -49,6 +49,18 @@ def words_check(seed):
     return hashlib.sha256(b'pqsbw words check\0' + seed).hexdigest()[:16]
 
 
+def fingerprint(seed):
+    """Eight characters that name the wallet of a seed, as 'xxxx-xxxx', to write down next to the words: other words,
+    one mistyped that still passes the checksum too, show another. A hash of the seed, which says nothing of it."""
+    h = hashlib.sha256(b'pqsbw fingerprint\0' + seed).hexdigest()
+    return f'{h[:4]}-{h[4:8]}'
+
+
+def coin_id(c):
+    """How a coin is named when one of a vault's is picked: txid:vout."""
+    return f"{c['txid']}:{c['vout']}"
+
+
 def plan_id(p):
     """A fingerprint of what a plan pays: its coin, every output and the fee. A spend is signed only as it was checked."""
     d = [p['coin']['txid'], p['coin']['vout'], p['coin']['value'], [[o['script'], o['amount']] for o in p['payments']],
@@ -81,6 +93,11 @@ class Wallet:
         self._locks = {}
         self.last = None                        # the last scan
         self._signing = set()                   # the vaults this process is signing now
+        self._whole = set()                     # the vaults seen to hold nothing before block `birth`
+
+    @property
+    def fingerprint(self):
+        return fingerprint(self._seed)
 
     def read_from(self, birth):
         """Read the chain from block `birth` on, if that is earlier than now: another browser typed the same words with
@@ -274,11 +291,29 @@ class Wallet:
     def vault(self, i):
         """One vault, read from the chain now."""
         self._opened()
+        if self._since_ever(i):
+            self._opened()                  # its block was too late: everything is read again, from the first one
         tip = self.node.tip()
         return self._vault(i, self._history(i), self.record(i), tip)
 
     def _history(self, i):
+        self._since_ever(i)
         return self.node.history([self.spk(i)], self.birth)[self.spk(i)]
+
+    def _since_ever(self, i):
+        """Vault i as the whole chain shows it, when the source reads from block `birth` only (a node of one's own):
+        asked before its address is handed out and before it is signed. A `birth` typed too late hides a vault paid,
+        and maybe spent, before it: it would look new, or paid once. If the vault has anything before `birth`, that
+        block was wrong, and the wallet reads from the first block from then on. True if it did so."""
+        if not self.birth or not getattr(self.node, 'partial', False) or i in self._whole:
+            return False
+        first = self.node.first_block()
+        if first < self.birth and self.node.history([self.spk(i)], first)[self.spk(i)] != \
+                self.node.history([self.spk(i)], self.birth)[self.spk(i)]:
+            self.read_from(first)
+            return True
+        self._whole.add(i)
+        return False
 
     def _vault(self, i, coins, rec, tip):
         mine = rec['txid'] if rec else None
@@ -307,6 +342,16 @@ class Wallet:
         else:
             v['status'] = 'waiting' if i < self.issued else 'unused'
         v['balance'] = v['confirmed'] + v['incoming']
+        # spendable: what its one spend can take (the largest confirmed coin of a vault paid more than once).
+        # stuck: confirmed coins no spend of this wallet takes: the other coins of that vault, those at a vault signed
+        # already, and those at a vault someone else spent
+        ready = [c['value'] for c in unspent if c['height'] is not None]
+        v['spendable'] = max(ready, default=0) if v['status'] in ('protected', 'repeated') else 0
+        v['stuck'] = (v['confirmed'] - v['spendable'] if v['status'] == 'repeated' else
+                      v['confirmed'] if v['status'] in ('alert', 'elsewhere') else
+                      sum(c['value'] for c in unspent if c['height'] is not None and
+                          (c['txid'], c['vout']) != (rec['coin']['txid'], rec['coin']['vout'])) if rec else 0)
+        v['unsent'] = bool(rec) and not any(c['spent_by'] == mine for c in coins)      # signed, and not on the chain
         return v
 
     @staticmethod
@@ -317,7 +362,8 @@ class Wallet:
         t = dict(confirmed=sum(v['confirmed'] for v in vaults), incoming=sum(v['incoming'] for v in vaults),
                  incoming_change=change, outgoing=sum(v['outgoing'] for v in vaults),
                  with_balance=sum(1 for v in vaults if v['balance']),
-                 signed=sum(1 for v in vaults if v['status'] == 'signed'))
+                 stuck=sum(v['stuck'] for v in vaults),
+                 signed=sum(1 for v in vaults if v['unsent']))
         t['balance'] = t['confirmed'] + t['incoming']
         return t
 
@@ -399,6 +445,8 @@ class Wallet:
                 h = self.node.history([self.spk(i) for i in free], self.birth)
                 for i in free:
                     if not h[self.spk(i)]:
+                        if self._since_ever(i):         # its block was too late: start over, with the whole chain
+                            return self.receive(new, peek)
                         return i, self.address(i)
             if peek:
                 return None
@@ -436,22 +484,31 @@ class Wallet:
         size = self.lock(i).spend_vsize(b'\x00\x20' + bytes(32)) + CHANGE_VBYTES
         return size, rate, math.ceil(rate * size)
 
-    def plan(self, i, pays, fee_rate=None):
+    def plan(self, i, pays, fee_rate=None, coin=None):
         """What the spend of vault i would be, before any search. `pays` is [(address, sats)], one entry or more; one
         of them may have sats None: it takes what is left, and there is no change. Otherwise the change goes to a
-        new vault. Checks the coin, the addresses and the sums."""
+        new vault. Checks the coin, the addresses and the sums. coin ('txid:vout'): which coin to spend, of a vault
+        paid more than once. Its one spend takes that one only: the others stay there (the plan's `left`, in sats),
+        and this wallet cannot spend them."""
         v = self.vault(i)
         if v['record']:
             raise WalletError(f"vault {i} is signed already ({v['record']['txid']}): a second spend would show more openings")
-        if v['status'] != 'protected':
+        if v['status'] not in ('protected', 'repeated'):
             raise WalletError({'waiting': f'vault {i} holds nothing', 'unused': f'vault {i} holds nothing',
                                'incoming': f'vault {i}: its coin needs a confirmation first',
-                               'repeated': f'vault {i} was paid {len(v["coins"])} times: this version spends a vault '
-                                           f'with exactly one coin',
                                'alert': f'vault {i} was spent by a transaction this wallet did not sign',
                                'elsewhere': f'vault {i} was spent already, by a transaction this copy has no record of'}.get(
                 v['status'], f"vault {i} is {v['status']}"))
-        coin = v['coins'][0]
+        picked = [c for c in v['coins'] if coin_id(c) == coin] if coin else v['coins']
+        if coin and not picked:
+            raise WalletError(f'vault {i} has no coin {coin}')
+        if len(picked) > 1:
+            raise WalletError(f'vault {i} was paid {len(picked)} times, and one spend takes only one of them: say which '
+                              f'(coin), knowing that the others stay there and cannot be spent')
+        coin = picked[0]
+        if coin['height'] is None:
+            raise WalletError(f'vault {i}: its coin needs a confirmation first')
+        left = sum(c['value'] for c in v['coins'] if c is not coin)
         if not pays:
             raise WalletError('no address to pay')
         own = self._own_vaults()
@@ -512,7 +569,7 @@ class Wallet:
                ([('times', est)] if est and paid > HIGH_FEE_TIMES * est else [])
         return dict(vault=i, coin=coin, payments=[dict(to=o[0], amount=o[2], script=o[1].hex()) for o in outs],
                     amount=total, fee=fee, fee_rate=rate, paid_rate=paid, change=change, change_to_fee=dropped,
-                    high_fee=high, most_vsize=vsize)
+                    high_fee=high, most_vsize=vsize, left=left)
 
     def _estimate(self):
         """The chain source's fee rate in sat/vB, at least 1 (the least this wallet signs), or None."""
@@ -534,19 +591,23 @@ class Wallet:
         or not: two would land on it), and nothing ever paid to it."""
         return j not in self._reserved() and not self._history(j)
 
-    def spend(self, i, pays, fee_rate=None, log=None, expect=None, high_fee_ok=False):
+    def spend(self, i, pays, fee_rate=None, log=None, expect=None, high_fee_ok=False, coin=None, left_ok=False):
         """Sign the one spend of vault i (pays as in plan), the change to a new vault. The spend is kept (MemoryStore)
         before it is returned; it is not broadcast. expect: the plan_id of the plan that was checked;
-        the plan made now must be the same. high_fee_ok: a yes to a high fee (plan's high_fee)."""
+        the plan made now must be the same. high_fee_ok: a yes to a high fee (plan's high_fee). coin: as in plan;
+        left_ok: a yes to leaving the vault's other coins there for good (plan's left)."""
         lock = self.lock(i)
         with self.store.vault_lock(i), self._signs(i), contextlib.ExitStack() as held:
-            p = self.plan(i, pays, fee_rate)                # again under the lock: nothing signed it meanwhile
+            p = self.plan(i, pays, fee_rate, coin)          # again under the lock: nothing signed it meanwhile
             if expect is not None and plan_id(p) != expect:
                 raise WalletError('the spend is not the one you checked: the chain or the fee changed meanwhile. '
                                   'Check it again')
             if p['high_fee'] and not high_fee_ok:
                 raise WalletError(f"a fee of {p['fee']:,} sats is high ({', '.join(k for k, _ in p['high_fee'])}): "
                                   f'it takes a yes on purpose')
+            if p['left'] and not left_ok:
+                raise WalletError(f"the other coins of vault {i}, {p['left']:,} sats, would stay there and could not be "
+                                  f'spent: it takes a yes on purpose')
             coin = p['coin']
             funding = self.node.tx_hex(coin['txid'], coin.get('block'))
             try:
@@ -561,7 +622,7 @@ class Wallet:
                 raise WalletError("no folder for the solver's job files (jobs): nothing was signed")
             jobs = held.enter_context(self.jobs.signing(i))     # before the change vault is reserved: a folder of
                                                                 # jobs it refuses stops here
-            self._second_opinion(i, coin)
+            self._second_opinion(i, coin, alone=not p['left'])
             pays_own = self._paid_vaults([o['to'] for o in p['payments']])         # never the change on top of one
             change_vault = self._new_vault(self._reserved() | pays_own) if p['change'] else None   # no limit: this spend pays it
             tx = Tx(2, 0)
@@ -593,12 +654,13 @@ class Wallet:
             self.store.add_record(i, rec)          # kept before anyone sees it: signed once while the wallet is open
         return rec
 
-    def _second_opinion(self, i, coin):
+    def _second_opinion(self, i, coin, alone=True):
         """Before the one signature of vault i is spent, every server asked (chain.witnesses: both of the default
         source, and the default ones too when the source is one Esplora server not marked as one's own) must show
         that coin unspent, the mempool counted, confirmed, with its amount and script, and no other coin ever paid to
         the vault: one server that lies, lags behind, invents a coin or hides a second payment is not enough to burn
-        it."""
+        it. alone False: the coin was picked among several of the vault, with a yes to leaving the others; then every
+        server must show it, and none of the vault's coins spent."""
         spk, mine = self.spk(i), sources(self.node)
         for src in witnesses(self.node, self.network):
             more = '' if src in mine else '. If the server you chose is your own, mark it so in Preferences'
@@ -611,9 +673,15 @@ class Wallet:
             if not got or not got['confirmed'] or (got['value'], got['script']) != (coin['value'], spk.hex()):
                 raise WalletError(f"{src.describe()} does not show the coin of vault {i} confirmed and unspent, with "
                                   f"{coin['value']:,} sats: nothing was signed{more}")
+            if not alone:
+                if any(c['spent_by'] for c in seen) or \
+                        (coin['txid'], coin['vout'], coin['value']) not in [(c['txid'], c['vout'], c['value']) for c in seen]:
+                    raise WalletError(f"{src.describe()} does not show the coin picked of vault {i} among its coins, all "
+                                      f"unspent: nothing was signed{more}")
+                continue
             if len(seen) > 1:
-                raise WalletError(f'{src.describe()} shows {len(seen)} coins paid to vault {i}: a vault paid more than '
-                                  f'once is not spent, since one spend could take only one of them. Nothing was signed')
+                raise WalletError(f'{src.describe()} shows {len(seen)} coins paid to vault {i}, and one spend takes only '
+                                  f'one of them: nothing was signed. Read the chain again, and pick which')
             if [(c['txid'], c['vout'], c['value'], c['spent_by']) for c in seen] != [(coin['txid'], coin['vout'], coin['value'], None)]:
                 raise WalletError(f"{src.describe()} does not show the coin of vault {i} as the only one, unspent: "
                                   f"nothing was signed{more}")

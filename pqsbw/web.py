@@ -42,7 +42,8 @@ from .config import BACKUP_ESPLORA, DEFAULT_ESPLORA, TEST_NETWORKS
 from .i18n import (LANGS, UNITS, amount, amount_input, amount_n, count, day_label, lang, num, parse_amount, plural,
                    set_lang, set_unit, short_when, t, unit, unit_code)
 from .core.store import JobFolder, old_wallet, write_private
-from .wallet import GAP, HIGH_FEE_TIMES, RESTORE_GAP, Unpaid, Wallet, WalletError, payments_of, plan_id
+from .wallet import (GAP, HIGH_FEE_TIMES, RESTORE_GAP, Unpaid, Wallet, WalletError, coin_id, fingerprint, payments_of,
+                     plan_id)
 
 try:
     import qrcode
@@ -58,8 +59,8 @@ STATUS = {                                              # the name of each statu
     'signed': ('Signed', 'the spend is signed but not sent'),
     'outgoing': ('Outgoing', 'the spend is in the mempool'),
     'spent': ('Spent', 'the spend is confirmed: this vault is no longer used'),
-    'repeated': ('Paid twice', 'it got more than one payment: this version only spends vaults with one'),
-    'exposed': ('Exposed', 'it got money after its spend was signed: its openings are already public'),
+    'repeated': ('Paid twice', 'it got more than one payment: its one spend can take only one of them'),
+    'exposed': ('Exposed', 'it holds a payment its one spend does not take: this wallet cannot spend it'),
     'alert': ('ALERT', 'spent by a transaction other than the one this wallet signed'),
     'elsewhere': ('Spent elsewhere', 'spent, after the wallet opened, by a transaction this copy did not sign. If you '
                                      'did not make it from another copy of the wallet, someone else has your words'),
@@ -95,6 +96,8 @@ ABOUT_NET = {'regtest': 'a private test chain of this machine, with coins made o
              'mainnet': 'real bitcoin, with a wallet nobody has audited: only what you can afford to lose'}
 EXPLORER = {'signet': 'https://mempool.space/signet/tx/', 'mainnet': 'https://mempool.space/tx/'}   # regtest has none
 RISK = 'Real bitcoin. This wallet has not been audited: put in it only what you can afford to lose.'
+FINGERPRINT = ('The fingerprint of this wallet: the same 12 words always show the same one. If it is not the one you '
+               'wrote down, a word is wrong: close it and type them again.')
 UNSENT = ('<b>Changed your mind?</b> You can leave it unsent: the coins stay in this vault. While the wallet is open, this '
           'vault makes no other spend, as a second signature would reveal more of its secrets. But this spend is kept '
           'only while the wallet is open: leave it without sending it, and it is forgotten.')
@@ -186,6 +189,11 @@ class App:
             return got
         self.wallets[w.check] = w
         return w
+
+    def from_block(self):
+        """Whether the chain source reads from a first block on (a node of one's own): then a wallet can be opened
+        from the block it was made at, which is faster. A server sends the whole history of an address anyway."""
+        return bool(getattr(self.node, 'partial', False))
 
     def first_block(self):
         """The first block whose coins the source can still show: a pruned node has thrown the older ones away."""
@@ -409,7 +417,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _page(self, title, body, code=200, back=True):
         real = self.app.network not in TEST_NETWORKS
-        top = (f'<header><a class="brand" href="/">{e(t("PQSB wallet"))}</a>'
+        w = getattr(self, 'w', None)
+        fp = f'<span class="fp" title="{e(t(FINGERPRINT))}">{e(w.fingerprint)}</span>' if w else ''
+        top = (f'<header><a class="brand" href="/">{e(t("PQSB wallet"))}</a>{fp}'
                f'<a class="net{" real" if real else ""}" href="/preferences" title="{e(t("Network"))}">{e(self.app.network)}</a>'
                f'<a class="prefs" href="/preferences">{e(t("Preferences"))}</a></header>'
                + (f'<p class="real">{e(t(RISK))}</p>' if real else '')        # on every page of mainnet
@@ -551,10 +561,11 @@ class Handler(BaseHTTPRequestHandler):
                     if len(p) == 3 and p[2] == 'sign':          # only the plan the summary showed (its plan_id),
                         if not self._three_ok(f):                                 # and three of the words
                             return self.page_review(i, self._rows(f), f.get('rate', ''),
-                                                    w.plan(i, self._pays(f), self._rate(f)),
+                                                    w.plan(i, self._pays(f), self._rate(f), f.get('coin') or None),
                                                     t('A word is not the right one: nothing was signed.'))
                         w.spend(i, self._pays(f), self._rate(f), expect=f.get('plan', ''),
-                                high_fee_ok=f.get('high_fee') == 'yes')
+                                high_fee_ok=f.get('high_fee') == 'yes', coin=f.get('coin') or None,
+                                left_ok=f.get('left_ok') == 'yes')
                         self.browser.ask = None
                         w.last = None
                         if f.get('then') != 'send':             # Only sign: sent later, or from a node of one's own
@@ -764,7 +775,8 @@ class Handler(BaseHTTPRequestHandler):
     def page_new(self, check=False, error=None):
         a, got = self.app, self.browser.pending
         if not got or got[0] != a.network or time.time() - got[3] > NEW_WORDS_FOR:
-            got = self.browser.pending = (a.network, bip39.new_phrase(), three(), time.time(), a.node.tip())
+            got = self.browser.pending = (a.network, bip39.new_phrase(), three(), time.time(),
+                                          a.node.tip() if a.from_block() else 0)
             check = False
         _, phrase, which, _, birth = got
         if check:
@@ -778,7 +790,11 @@ class Handler(BaseHTTPRequestHandler):
                 f'{t("<b>1. Write down the 12 words</b> by hand, in order, and keep them away from the computer. Whoever has them has the money, and without them it cannot be recovered.")} '
                 f'{e(t("This server does not keep them: you will type them to open the wallet."))}</p>'
                 f'{self._words(phrase)}'
-                f'<p class="mut">{e(t("Write down too the block it starts at, {h}. Typing it when you open the wallet makes reading the chain faster; without it, the wallet still opens.", h=count(birth)))}</p>'
+                f'<div class="card fpcard"><div class="k">{e(t("Fingerprint of this wallet"))}</div>'
+                f'<div class="v mono">{e(fingerprint(bip39.seed(phrase)))}</div>'
+                f'<p class="hint">{e(t("Write it down next to the words. It is no secret. Every time you open the wallet it shows at the top: if you see another one, a word was typed wrong."))}</p></div>'
+                + (f'<p class="mut">{e(t("Write down too the block it starts at, {h}. Typing it when you open the wallet makes reading the chain faster; without it, the wallet still opens.", h=count(birth)))}</p>'
+                   if a.from_block() else '') +
                 f'<p class="note">'
                 f'{e(t("It is a test network, but practise as if it were real.") if a.network in TEST_NETWORKS else t("This is real bitcoin: whoever has these words has the money."))}</p>'
                 f'<a class="btn wide" href="/new?step=2">{e(t("I have written them down"))}</a>'
@@ -830,9 +846,10 @@ class Handler(BaseHTTPRequestHandler):
                 f'<form method="post" action="/open">{self._csrf()}<div class="card">'
                 f'<label class="f">{e(t("The 12 words"))}</label><textarea class="words-in" name="words" autocomplete="off" '
                 f'autocapitalize="none" spellcheck="false" required>{e(words)}</textarea>'
-                f'<label class="f">{e(t("First block to read"))}</label>'
-                f'<input type="number" name="block" value="{e(first if birth is None else birth)}" min="{first}" max="{tip}" step="1">'
-                f'<p class="hint">{e(hint)} {e(t("If you know the block of when you made it, put it in: reading will be faster."))}</p></div>'
+                + (f'<label class="f">{e(t("First block to read"))}</label>'
+                   f'<input type="number" name="block" value="{e(first if birth is None else birth)}" min="{e(first)}" max="{e(tip)}" step="1">'
+                   f'<p class="hint">{e(hint)} {e(t("If you know the block of when you made it, put it in: reading will be faster."))}</p>'
+                   if a.from_block() else '') + '</div>'
                 f'{self._risk()}<button class="btn wide">{e(t("Open"))}</button></form>')
         self._page(t('Open a wallet'), body)
 
@@ -845,6 +862,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as x:
             return self.page_open(error=bip39_error(x), words=words, birth=birth)
         first, tip = a.first_block(), a.node.tip()
+        if not a.from_block():              # a server that sends an address's whole history: no block to read from
+            birth = ''
         birth = birth or str(first)
         if not birth.isdigit() or not first <= int(birth) <= tip:
             return self.page_open(error=t('the first block must be a number between {a} and {b}', a=count(first),
@@ -866,12 +885,16 @@ class Handler(BaseHTTPRequestHandler):
         inc_sub = t('{x} of it is change', x=amount(tot['incoming_change'])) if tot['incoming_change'] else t('not confirmed')
         out_n = sum(1 for v in s['vaults'] if v['outgoing'])
         out_sub = plural(out_n, '{n} spend in the mempool', '{n} spends in the mempool') if out_n else t('nothing in the mempool')
-        ready = sum(1 for v in s['vaults'] if v['status'] == 'protected')
+        ready = sum(1 for v in s['vaults'] if v['spendable'])
         sync = self.app.syncing()
         if sync:
             notes += f'<p class="note">{e(t("The node is still syncing (block {h} of {all}): the balances may be behind.", h=count(sync[0]), all=count(sync[1])))}</p>'
         read_at = time.strftime('%H:%M:%S', time.localtime(s['at']))
-        body = (f'<div class="hero"><div class="k">{e(t("Confirmed balance"))}</div><div class="v">{amount_n(tot["confirmed"])}<small>{unit()}</small></div></div>'
+        if not s['history'] and done != 'new':
+            notes += ('<p class="note">' + t('This wallet has never received anything. If you expected money here, a word may be wrong: is <b class="mono">{fp}</b> the fingerprint you wrote down?', fp=e(self.w.fingerprint)) + '</p>')
+        stuck = (f'<div class="s"><a href="/vaults">{e(t("{x} of it cannot be spent", x=amount(tot["stuck"])))}</a></div>'
+                 if tot['stuck'] else '')
+        body = (f'<div class="hero"><div class="k">{e(t("Confirmed balance"))}</div><div class="v">{amount_n(tot["confirmed"])}<small>{unit()}</small></div>{stuck}</div>'
                 f'<div class="stats">'
                 f'<div class="stat"><div class="k">{e(t("Incoming now"))}</div><div class="v">{amount_n(tot["incoming"])}</div><div class="s">{e(inc_sub)}</div></div>'
                 f'<div class="stat"><div class="k">{e(t("Outgoing now"))}</div><div class="v">{amount_n(tot["outgoing"])}</div><div class="s">{e(out_sub)}</div></div>'
@@ -927,11 +950,15 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ send
     def page_send_pick(self):
         s = self._scan()
-        ready = sorted((v for v in s['vaults'] if v['status'] == 'protected'), key=lambda v: -v['balance'])
-        other = [v for v in s['vaults'] if v['balance'] and v['status'] != 'protected']
+        ready = sorted((v for v in s['vaults'] if v['spendable']), key=lambda v: -v['spendable'])
+        other = [v for v in s['vaults'] if v['balance'] and not v['spendable']]
+        def about(v):                       # a vault paid more than once says so here: only one payment leaves it
+            if v['status'] != 'repeated':
+                return f'<span class="d mono">{e(short_addr(v["address"]))}</span>'
+            return f'<span class="d">{e(t("paid {n} times: only one payment can be spent, {x} stay", n=len(v["coins"]), x=amount(v["balance"] - v["spendable"])))}</span>'
         picks = ''.join(f'<label class="pick"><input type="radio" name="v" value="{v["index"]}" required{" checked" if k == 0 else ""}>'
-                        f'<span class="t">Vault {v["index"]}</span><span class="amt">{amount_n(v["balance"])}</span>'
-                        f'<span class="d mono">{e(short_addr(v["address"]))}</span></label>' for k, v in enumerate(ready))
+                        f'<span class="t">Vault {v["index"]}{status(v["status"]) if v["status"] == "repeated" else ""}</span>'
+                        f'<span class="amt">{amount_n(v["spendable"])}</span>{about(v)}</label>' for k, v in enumerate(ready))
         offs = ''.join(f'<div class="pick off"><span></span><span class="t">Vault {v["index"]} {status(v["status"])}</span>'
                        f'<span class="amt">{amount_n(v["balance"])}</span><span class="d">{e(status_why(v["status"]))}</span></div>'
                        for v in other)
@@ -983,25 +1010,40 @@ class Handler(BaseHTTPRequestHandler):
         return v
 
     def post_send(self, i, f):
-        rows, act, rate = self._rows(f), f.get('action', 'check'), f.get('rate', '')
+        rows, act, rate, coin = self._rows(f), f.get('action', 'check'), f.get('rate', ''), f.get('coin') or None
         if act == 'add':
-            return self.page_send_form(i, rows + [('', '')], rate)
+            return self.page_send_form(i, rows + [('', '')], rate, coin=coin)
         if act.startswith('remove'):
             k = int(act[6:]) if act[6:].isdigit() else -1
-            return self.page_send_form(i, [r for j, r in enumerate(rows) if j != k] or [('', '')], rate)
+            return self.page_send_form(i, [r for j, r in enumerate(rows) if j != k] or [('', '')], rate, coin=coin)
         if act == 'edit':
-            return self.page_send_form(i, rows, rate)
+            return self.page_send_form(i, rows, rate, coin=coin)
         try:
-            p = self.w.plan(i, self._pays(f), self._rate(f))
+            p = self.w.plan(i, self._pays(f), self._rate(f), coin)
         except (WalletError, ValueError) as x:
-            return self.page_send_form(i, rows, rate, str(x))
+            return self.page_send_form(i, rows, rate, str(x), coin)
         return self.page_review(i, rows, rate, p)
 
-    def page_send_form(self, i, rows, rate, error=None):
+    def page_send_form(self, i, rows, rate, error=None, coin=None):
         w = self.w
         v = w.vault(i)
-        if v['status'] != 'protected':
+        if not v['spendable']:
             raise WalletError(t('vault {i} cannot be spent now: {why}', i=i, why=status_why(v['status'])))
+        several = v['status'] == 'repeated'     # paid more than once: its one spend takes one payment, picked here
+        ready = sorted((c for c in v['coins'] if c['height'] is not None), key=lambda c: -c['value'])
+        if coin not in [coin_id(c) for c in ready]:
+            coin = coin_id(ready[0])            # the largest, unless another was picked
+        which = ''
+        if several:
+            def line(c):
+                return (f'<label class="pick"><input type="radio" name="coin" value="{e(coin_id(c))}" required{" checked" if coin_id(c) == coin else ""}>'
+                        f'<span class="t">{e(t("Payment of {when}", when=short_when(c.get("time"))))}</span><span class="amt">{amount_n(c["value"])}</span>'
+                        f'<span class="d">{short(c["txid"])}</span></label>')
+            waiting = [c for c in v['coins'] if c['height'] is None]
+            which = (f'<h2>{e(t("Which payment to spend"))}</h2>'
+                     f'<p class="note">{e(t("This vault was paid {n} times, and a vault can be signed only once: its spend takes one payment. The others stay in the vault for good: this wallet cannot spend them.", n=len(v["coins"])))}</p>'
+                     + ''.join(line(c) for c in ready)
+                     + (f'<p class="hint">{e(plural(len(waiting), "{n} more payment is not confirmed yet: it cannot be picked.", "{n} more payments are not confirmed yet: they cannot be picked."))}</p>' if waiting else ''))
         est = w.node.fee_rate()
         est = max(1.0, est) if est else None
         if rate in (None, ''):
@@ -1021,11 +1063,14 @@ class Handler(BaseHTTPRequestHandler):
         add = (f'<button class="btn sec small" name="action" value="add" formnovalidate>{e(t("+ Add another address"))}</button>'
                if len(rows) < MAX_ROWS else '')
         err = f'<p class="note">{e(error)}</p>' if error else ''
-        body = (f'<h1>{e(t("Send from vault {i}", i=i))}</h1><p class="mut">'
-                + t('<b>2. Addresses and amounts.</b> The vault holds <b>{x}</b>. Leave an amount blank for that address '
-                    'to take everything left, with no change.', x=amount(v['coins'][0]['value'])) + f'</p>{err}'
+        intro = (t('<b>2. Addresses and amounts.</b> Leave an amount blank for that address to take everything left of '
+                   'the payment you pick, with no change.') if several else
+                 t('<b>2. Addresses and amounts.</b> The vault holds <b>{x}</b>. Leave an amount blank for that address '
+                   'to take everything left, with no change.', x=amount(ready[0]['value'])))
+        body = (f'<h1>{e(t("Send from vault {i}", i=i))}</h1><p class="mut">{intro}</p>{err}'
                 f'<form method="post" action="/send/{i}">{self._csrf()}<input type="hidden" name="n" value="{len(rows)}">'
-                f'<input type="hidden" name="unit" value="{unit_code()}">'
+                f'<input type="hidden" name="unit" value="{unit_code()}">{which}'
+                + (f'<h2>{e(t("Where it goes"))}</h2>' if several else '') +
                 f'<div class="card">{lines}{add}</div>'
                 f'<div class="card"><label class="f">{e(t("Fee (sat/vB)"))}</label>'
                 f'<input type="number" name="rate" value="{e(rate)}" min="1" step="0.1">'
@@ -1036,7 +1081,8 @@ class Handler(BaseHTTPRequestHandler):
     def page_review(self, i, rows, rate, p, error=None):
         def hidden(r):
             return (f'<input type="hidden" name="n" value="{len(rows)}"><input type="hidden" name="rate" value="{e(r)}">'
-                    f'<input type="hidden" name="unit" value="{unit_code()}">' +
+                    f'<input type="hidden" name="unit" value="{unit_code()}">'
+                    + (f'<input type="hidden" name="coin" value="{e(coin_id(p["coin"]))}">' if p['left'] else '') +
                     ''.join(f'<input type="hidden" name="to{k}" value="{e(to)}"><input type="hidden" name="amt{k}" value="{e(amt)}">'
                             for k, (to, amt) in enumerate(rows)))
         # Sign gets the exact rate of this plan and its fingerprint, so it signs what is shown here; Edit gets the form
@@ -1052,6 +1098,12 @@ class Handler(BaseHTTPRequestHandler):
                    f'{e(t("Yes, I want to pay this fee: {fee}.", fee=amount(p["fee"])))}</span></label>')
         else:
             box = ''
+        left = ''
+        if p['left']:                       # the other payments of the vault: they stay, and it takes a yes
+            left = (f'<div class="item"><span class="ic bad">{_SVG.format(ICON["warn"])}</span><span class="t">{e(t("Stays in vault {i}", i=i))}</span>'
+                    f'<span class="amt r">{amount_n(p["left"])}</span><span class="d">{e(t("its other payments: they cannot be spent"))}</span></div>')
+            box += (f'<label class="agree"><input type="checkbox" name="left_ok" value="yes" required><span>'
+                    f'{e(t("I understand that the other {x} of vault {i} stay there and this wallet cannot spend them.", x=amount(p["left"]), i=i))}</span></label>')
         dropped = (f'<p class="note">{e(t("The change, {x}, could not pay for its own spend even at 1 sat/vB: it goes to the fee.", x=amount(p["change_to_fee"])))}</p>'
                    if p['change_to_fee'] else '')
         pays = ''.join(f'<div class="item"><span class="ic out">↑</span><span class="t mono">{e(o["to"])}</span>'
@@ -1061,10 +1113,12 @@ class Handler(BaseHTTPRequestHandler):
                   f'<span class="amt r plus">{amount_n(p["change"])}</span><span class="d">{e(t("stays in the wallet, protected"))}</span></div>'
                   if p['change'] else '')
         body = (f'<h1>{e(t("Check the spend"))}</h1><p class="mut">'
-                + t('<b>3. Review it.</b> Vault {i} holds {x}:', i=i, x=amount(p['coin']['value'])) + '</p>'
+                + (t('<b>3. Review it.</b> The payment you picked of vault {i} holds {x}:', i=i, x=amount(p['coin']['value']))
+                   if p['left'] else
+                   t('<b>3. Review it.</b> Vault {i} holds {x}:', i=i, x=amount(p['coin']['value'])) ) + '</p>'
                 f'<div class="list">{pays}{change}'
                 f'<div class="item"><span class="ic out">%</span><span class="t">{e(t("Fee"))}</span><span class="amt r">{amount_n(p["fee"])}</span>'
-                f'<span class="d">{e(t("{r} sat/vB, up to {n} vB", r=num(p["fee_rate"]), n=count(p["most_vsize"])) if not p["change_to_fee"] else t("{r} sat/vB with the change, {n} vB", r=num(round(p["paid_rate"], 1)), n=count(p["most_vsize"])))}</span></div></div>'
+                f'<span class="d">{e(t("{r} sat/vB, up to {n} vB", r=num(p["fee_rate"]), n=count(p["most_vsize"])) if not p["change_to_fee"] else t("{r} sat/vB with the change, {n} vB", r=num(round(p["paid_rate"], 1)), n=count(p["most_vsize"])))}</span></div>{left}</div>'
                 f'<div class="hero"><div class="k">{e(t("Leaves the wallet"))}</div><div class="v">{amount_n(p["amount"] + p["fee"])}<small>{unit()}</small></div></div>'
                 f'{dropped}{high}'
                 f'<p class="note">{t("A vault is signed <b>only once</b>. Once signed, this spend is the only one it will have: if you do not send it, the money stays in the vault but you cannot make any other.")}</p>'
@@ -1140,8 +1194,8 @@ class Handler(BaseHTTPRequestHandler):
                  if why is not None else '') +
                 f'<p class="mut">{e(status_why(v["status"]))}</p><p class="mono">{e(v["address"])}</p>'
                 f'<h2>{e(t("Movements"))}</h2><div class="list">{moves}</div>')
-        if v['status'] == 'protected':
-            body += f'<a class="btn wide" href="/send?v={i}">{e(t("Send from this vault"))}</a>'
+        if v.get('spendable'):
+            body += f'<a class="btn wide" href="/send?v={i}">{e(t("Send from this vault") if v["status"] == "protected" else t("Send one of its payments"))}</a>'
         r = v['record']
         if r:
             pays = ''.join(f'<dt>{e(t("Payments")) if k == 0 else ""}</dt><dd>'
@@ -1153,7 +1207,7 @@ class Handler(BaseHTTPRequestHandler):
                      f'<dt>{e(t("Fee"))}</dt><dd>{amount(r["fee"])} ({count(r["vsize"])} vB)</dd><dt>{e(t("Change"))}</dt><dd>{chg}</dd>'
                      + (f'<dt>{e(t("Origin"))}</dt><dd>{e(t(ORIGIN.get(r.get("recovered_by"), ORIGIN["change"])))}</dd>' if r.get('recovered') else
                         f'<dt>{e(t("Search"))}</dt><dd>{e(t("{n} tries, {s} s", n=count(r["tries"]), s=num(r["seconds"])))}</dd>') + '</dl></div>')
-            if v['status'] == 'signed':
+            if v['status'] == 'signed' or v.get('unsent'):
                 body += (f'<p class="note">{t(UNSENT)}</p>'
                          f'<form method="post" action="/vault/{i}/broadcast">{self._csrf()}'
                          f'<button class="btn wide">{e(t("Send it now ({net})", net=w.network))}</button></form>')

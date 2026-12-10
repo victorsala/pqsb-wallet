@@ -123,7 +123,8 @@ with the same words would have its vaults spent): new words (`bip39.new_phrase()
   solver's job files touch one while a vault signs (see above), and `lock-json` writes the file it is asked to. The
   files of a wallet folder of 0.9.2 or before (`wallet.json`, `seed.json`, `state.json`, `vaults/`) are neither read
   nor touched (`store.old_wallet`); the page warns when it starts.
-- **One coin per vault.** A vault paid twice shows "Paid twice" and this version does not spend it.
+- **One coin per vault.** A vault paid twice shows "Paid twice": its one spend takes one coin, the one picked
+  (`plan(..., coin=)`, `spend(..., left_ok=True)`); the others stay there, counted as `stuck`.
 - **A fee of at least 1 sat/vB**, even where Bitcoin Core would relay less: a vault cannot be signed again with a
   higher fee.
 - **Mainnet is real money, and nothing here is audited.** Every mainnet page says so (`RISK` in `pqsbw/web.py`), and
@@ -137,7 +138,9 @@ with the same words would have its vaults spent): new words (`bip39.new_phrase()
 - **Reading the chain:** `history()` waits for the block filter index to reach the tip, and reads again if a block
   arrives meanwhile. Without that, tests fail now and then right after mining.
 - **Pruned nodes:** the wallet reads from its birth block, the first block typed when it opens (the node's first one
-  if none). It cannot be older than the oldest the node keeps.
+  if none). It cannot be older than the oldest the node keeps. Only a source with `partial = True` (a node) reads from
+  it: an Esplora server is read whole. Before a vault's address is handed out or it is signed, the wallet reads that
+  vault from the node's first block (`Wallet._since_ever`), and from then on everything if it finds anything earlier.
 - **Opening:** the first scan after the words are typed takes every spend already on the chain as the wallet's own
   (`adopt` in its state until then), because only the words can sign a vault. Later, a spend this copy did not
   sign counts as its own only if it leaves change at a new vault of the wallet; otherwise the vault shows "Spent

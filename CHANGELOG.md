@@ -1,5 +1,20 @@
 # Changes
 
+## 0.12.0
+
+- A fingerprint for each wallet, as `3f9a-12c4`: shown with new words, to write down next to them, and at the top of
+  every page of an open wallet (the commands print it too). Any 12 valid words open a wallet, and one word typed wrong
+  passes the checksum once in 16: the fingerprint is then another one. A wallet that never received anything says so,
+  with its fingerprint. Nothing is kept: it is a hash of the seed.
+- A first block typed too late no longer hides a vault's past. An Esplora server is always read whole, and the page
+  asks for no first block then. A node of one's own still reads from that block, but a vault is read from the node's
+  first block before its address is handed out and before it is signed: if it has anything earlier, the wallet reads
+  everything from the first block from then on.
+- A vault paid more than once is no longer frozen: its one spend takes one of its coins, the one picked (the largest
+  unless another is), with a box to tick, since the others stay in the vault and this wallet cannot spend them.
+  `send --coin TXID:VOUT --leave-rest` from the command line.
+- Under the confirmed balance, how much of it cannot be spent: those coins, and coins paid to a vault signed already.
+
 ## 0.11.1
 
 - An open wallet no longer closes 8 hours after its words were typed: only after 30 minutes unused, on Close, on

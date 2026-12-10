@@ -14,7 +14,7 @@ import tempfile
 from pqsbw import bip39
 from pqsbw.config import Config
 from pqsbw.core.store import write_private
-from pqsbw.wallet import Wallet
+from pqsbw.wallet import Wallet, fingerprint
 from tests.test_regtest import faucet, fund, mine, node
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -50,6 +50,7 @@ def main():
         assert code == 0 and 'the 12 words (a test network):' in out and 'nothing is kept' in err, (code, out, err)
         printed = out.split('the 12 words (a test network):')[1].split('\n')[0].strip()
         assert bip39.check(printed) == printed and f'its first block: {node.tip()}' in out, out
+        assert f'its fingerprint: {fingerprint(bip39.seed(printed))}' in out, out
         assert os.listdir(d) == ['config.json']
         for gone in ('init', 'hex', 'broadcast'):
             failed(pqsbw(d, gone, '0'), 'invalid choice')
@@ -59,6 +60,7 @@ def main():
         # BIP39, is no answer
         code, out, err = pqsbw(d, 'receive', words=phrase.upper())
         assert code == 0 and out.strip() == f'vault 0: {w.address(0)}', (code, out, err)
+        assert f'wallet {w.fingerprint}: ' in err, err          # every command names the wallet it opened
         code, out, err = pqsbw(d, 'receive', '--count', '3', words=phrase)      # one command: each a new one
         assert code == 0 and out.split('\n')[:3] == [f'vault {k}: {w.address(k)}' for k in range(3)], (code, out, err)
         failed(pqsbw(d, 'receive'), 'a phrase has 12 words')

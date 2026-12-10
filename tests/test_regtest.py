@@ -13,7 +13,7 @@ import time
 from pqsbw import bip39
 from pqsbw.chain import Bitcoind, ChainError, Esplora, Failover, _esplora_tx, network_of
 from pqsbw.core.store import JobFolder, MemoryStore
-from pqsbw.wallet import GAP, RESTORE_GAP, Unpaid, Wallet, WalletError, plan_id
+from pqsbw.wallet import GAP, RESTORE_GAP, Unpaid, Wallet, WalletError, coin_id, fingerprint, plan_id
 from qsb2 import p2wsh_tags, solver
 from qsb2.tx import Input, Tx, parse_tx
 
@@ -210,7 +210,7 @@ def main():
         refused(lambda: w.plan(0, [(faucet('getnewaddress'), 1000)]), 'needs a confirmation')
         mine()
         s = w.scan()
-        assert s['total'] == dict(confirmed=150_000, incoming=0, incoming_change=0, outgoing=0, with_balance=2, signed=0,
+        assert s['total'] == dict(confirmed=150_000, incoming=0, incoming_change=0, outgoing=0, with_balance=2, stuck=0, signed=0,
                                   balance=150_000), s['total']
         assert [v['status'] for v in s['vaults']] == ['protected', 'protected'], [v['status'] for v in s['vaults']]
         print('receive and balances: ok')
@@ -319,6 +319,10 @@ def main():
         s = w.scan()
         want = 100_000 - 42_000 - r['fee'] + 20_000 + 21_000 + 5_000
         assert s['total']['confirmed'] == want, (s['total'], want)
+        # what no spend takes: the smaller coin of the vault paid twice, and the coin paid after the spend
+        assert s['total']['stuck'] == 20_000 + 5_000, s['total']
+        assert (s['vaults'][i3]['spendable'], s['vaults'][i3]['stuck']) == (21_000, 20_000), s['vaults'][i3]
+        assert (s['vaults'][0]['spendable'], s['vaults'][0]['stuck']) == (0, 5_000), s['vaults'][0]
         print('paid twice, paid after the spend: ok')
 
         # the lock.json of PQSB's tools
@@ -361,6 +365,22 @@ def main():
         assert late.scan()['total'] == s['total'] and late.record(0)['txid'] == r['txid']
         late.read_from(node.tip())                      # never later than it reads already
         assert late.birth == 0
+        # a first block typed too late hides what came before it. The node reads from that block, but a vault is read
+        # whole before its address is given and before it is signed: one used earlier is never handed out, and one
+        # signed earlier is never signed again. The wallet then reads from the first block
+        late = opened(phrase, birth=node.tip())
+        assert late.scan()['total']['confirmed'] == 0 and late.issued == 0
+        got, _ = late.receive()
+        assert late.birth == 0 and got == nxt, (late.birth, got, nxt)
+        late = opened(phrase, birth=node.tip())
+        refused(lambda: late.plan(0, [(to, 1000)]), 'signed already')
+        assert late.birth == 0 and late.record(0)['txid'] == r['txid']
+        late = opened(phrase, birth=node.tip())         # and a new one is not one used before that block either
+        got, _ = late.receive(new=True)
+        assert late.birth == 0 and got == nxt, (late.birth, got, nxt)
+        # the fingerprint: of the words alone, the same every time, and another for other words
+        assert late.fingerprint == w.fingerprint == fingerprint(bip39.seed(phrase)), (late.fingerprint, w.fingerprint)
+        assert len(w.fingerprint) == 9 and w.fingerprint[4] == '-' and w.fingerprint != opened(bip39.new_phrase()).fingerprint
         print('opened again from the words: ok (every spend already on the chain rebuilt, with change or not)')
 
         # after it opened, spends this copy did not sign: one with change to a new vault comes from another copy of
@@ -381,6 +401,51 @@ def main():
         assert sb2['total'] == w.scan()['total'] and r3['change'] == 0
         print('spends from another copy after it opened: ok')
 
+        # a vault paid twice spends one of its coins, the one picked, with a yes to leaving the other: its one
+        # signature takes that coin alone, and the other stays there, counted as money that cannot be spent
+        phrase2 = bip39.new_phrase()
+        w2 = opened(phrase2)
+        j, aj = w2.receive()
+        fund(aj, 30_000)
+        fund(aj, 8_000)
+        mine()
+        vj = w2.vault(j)
+        big, small = sorted(vj['coins'], key=lambda c: -c['value'])
+        assert (vj['status'], vj['spendable'], vj['stuck']) == ('repeated', 30_000, 8_000), vj
+        refused(lambda: w2.plan(j, [(to, None)]), 'say which')
+        refused(lambda: w2.plan(j, [(to, None)], coin='00' * 32 + ':0'), 'has no coin')
+        pj = w2.plan(j, [(to, None)], coin=coin_id(big))
+        assert pj['coin']['value'] == 30_000 and pj['left'] == 8_000 and pj['amount'] == 30_000 - pj['fee'], pj
+        assert plan_id(pj) != plan_id(w2.plan(j, [(to, None)], coin=coin_id(small)))
+        refused(lambda: w2.spend(j, [(to, None)], coin=coin_id(big)), 'takes a yes on purpose')
+        assert w2.record(j) is None
+        rj = w2.spend(j, [(to, None)], coin=coin_id(big), left_ok=True, expect=plan_id(pj))
+        assert rj['coin'] == dict(txid=big['txid'], vout=big['vout'], value=30_000) and rj['amount'] == pj['amount'], rj
+        vj = w2.vault(j)                                    # signed and not sent: it still shows, to send it
+        assert vj['unsent'] and vj['status'] == 'exposed' and w2.scan()['total']['signed'] == 1, vj
+        refused(lambda: w2.plan(j, [(to, None)], coin=coin_id(small)), 'signed already')
+        w2.broadcast(j)
+        mine()
+        sj = w2.scan()
+        vj = sj['vaults'][j]
+        assert (vj['status'], vj['unsent'], vj['confirmed'], vj['spendable'], vj['stuck']) == ('exposed', False, 8_000, 0, 8_000), vj
+        assert (sj['total']['confirmed'], sj['total']['stuck'], sj['total']['signed']) == (8_000, 8_000, 0), sj['total']
+        o = node.call('getrawtransaction', rj['txid'], 1)
+        assert [(i['txid'], i['vout']) for i in o['vin']] == [(big['txid'], big['vout'])], o['vin']
+        assert opened(phrase2).scan()['total'] == sj['total']     # and opened again, the same
+        # a vault with one coin takes no other coin, and one in the mempool is not picked
+        j2, aj2 = w2.receive(new=True)
+        fund(aj2, 9_000)
+        mine()
+        fund(aj2, 7_000)
+        c9 = next(c for c in w2.vault(j2)['coins'] if c['value'] == 9_000)
+        c7 = next(c for c in w2.vault(j2)['coins'] if c['value'] == 7_000)
+        assert (w2.vault(j2)['status'], w2.vault(j2)['spendable']) == ('repeated', 9_000)
+        refused(lambda: w2.plan(j2, [(to, None)], coin=coin_id(c7)), 'needs a confirmation first')
+        assert w2.plan(j2, [(to, None)], coin=coin_id(c9))['left'] == 7_000
+        mine()
+        print('a vault paid twice spends the coin picked, the other stays: ok')
+
         # the same wallet read from an Esplora server: the same coins, spends and totals as from the node, a mempool
         # payment included; a spend signed and sent through it. The server answers in pages of 2 and is busy at first.
         from tests.esplora_fake import FakeEsplora
@@ -398,6 +463,9 @@ def main():
                                          c['spent_height'], c['spent_time'] if c['spent_height'] is not None else None,
                                          c.get('spent_tx')) for c in coins) for s, coins in h.items()}
             assert norm(ex.history(spks, w.birth)) == norm(node.history(spks, w.birth))
+            assert norm(ex.history(spks, node.tip())) == norm(node.history(spks, 0))   # a server reads it whole, always
+            wl = opened(phrase, ex, birth=node.tip())       # so a first block typed too late hides nothing there
+            assert wl.scan()['total'] == w.scan()['total'] and wl.record(0)['txid'] == r['txid']
             assert sum(len(t) > 2 for t in [fake.address_txs(ex._address(s))[1] for s in spks]) >= 1   # one took 2 pages
             we = opened(phrase, ex, like=w)
             se, sn = we.scan(), w.scan()

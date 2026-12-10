@@ -26,7 +26,7 @@ from http.server import ThreadingHTTPServer
 
 from pqsbw import bip39, web
 from pqsbw.chain import Esplora
-from pqsbw.wallet import GAP
+from pqsbw.wallet import GAP, coin_id, fingerprint
 from tests.test_regtest import faucet, fund, mine, node
 
 
@@ -70,6 +70,18 @@ class Client:
 
     def post(self, path, form):
         return self.go('POST', path, form)
+
+
+class Whole:
+    """The regtest node as a source that reads an address's whole history whatever block it is given: an Esplora
+    server."""
+    partial = False
+
+    def __init__(self, node):
+        self.node = node
+
+    def __getattr__(self, name):
+        return getattr(self.node, name)
 
 
 class Syncing:
@@ -144,6 +156,21 @@ def main():
         app.node = Syncing(real, False)
         assert 'still syncing' not in c.get('/')[2] and 'still syncing' not in c.get('/open')[2]
         app.network, app.node = 'regtest', real
+        # a source that sends an address's whole history (an Esplora server) asks for no first block, and takes none:
+        # one typed too late would only hide coins
+        app.node = Whole(real)
+        body = c.get('/open')[2]
+        assert 'name="block"' not in body and 'First block to read' not in body and 'name="words"' in body, body
+        nw = Client(site)
+        body = nw.get('/new')[2]
+        assert 'Write down too the block' not in body and br(nw).pending[4] == 0 and 'Fingerprint of this wallet' in body, body
+        assert nw.post('/new/other', {})[:2] == (303, '/new') and nw.get('/')[0] == 200 and not site.browsers
+        code, where, _ = nw.post('/open', {'words': bip39.new_phrase(), 'block': str(real.tip())})
+        assert (code, where) == (303, '/') and W(cl=nw).birth == 0, (code, where)
+        assert nw.post('/close', {})[:2] == (303, '/?done=closed')
+        assert nw.get('/')[0] == 200 and not site.browsers
+        app.node = real
+        assert 'name="block" value="0"' in c.get('/open')[2]
         print('no wallet open: ok')
 
         # a new wallet: the words, then three of them typed back. Each browser has its own new words
@@ -151,6 +178,9 @@ def main():
         _, phrase, which, _, birth = br().pending
         assert code == 200 and all(f'</span>{w}</li>' in body for w in phrase.split()), body
         assert birth == node.tip() and f'Write down too the block it starts at, {birth:,}' in body, body
+        fp = fingerprint(bip39.seed(phrase))                # the fingerprint to write down with the words
+        assert 'Fingerprint of this wallet' in body and f'<div class="v mono">{fp}</div>' in body, body
+        assert 'class="fp"' not in body, body               # the header shows it only with the wallet open
         assert c.sid in site.browsers and 'HttpOnly; SameSite=Strict' in c.born, c.born     # its cookie began here
         nc = Client(site)                       # another browser: words of its own, and the first keeps its own
         code, _, body = nc.get('/new')
@@ -175,6 +205,13 @@ def main():
         assert br().pending is None and W()
         code, _, body = c.get('/?done=new')
         assert code == 200 and 'Wallet created' in body and 'Confirmed balance' in body and 'href="/close"' not in body, body
+        # the fingerprint on every page of the open wallet: the one shown with its words. A wallet that never
+        # received anything says so, with it: 12 words with one mistyped open another wallet, an empty one
+        assert W().fingerprint == fp and re.search(rf'<span class="fp" title="[^"]+">{fp}</span>', body), body
+        assert 'has never received anything' not in body, body          # not right after making it
+        body = c.get('/')[2]
+        assert 'has never received anything' in body and f'<b class="mono">{fp}</b>' in body, body
+        assert f'>{fp}</span>' in c.get('/receive')[2] and 'cannot be spent</a>' not in body
         assert 'formaction="/close">Close<' in body, body
         body = c.get('/preferences')[2]
         assert 'action="/close"' in body and 'Close the wallet' in body and 'href="/close"' not in body, body
@@ -494,6 +531,51 @@ def main():
         assert 'could not be sent' not in body and 'The chain could not be read' not in body, body
         assert 'Send it now (regtest)' in body and 'Movements' in body, body
         print('sign and send: ok')
+
+        # a vault paid twice: the page spends one of its payments, the one picked (the largest unless another is),
+        # with a box to tick for the rest, which stays there; the balance says how much cannot be spent
+        assert c.post('/receive/new', {})[0] == 303
+        jr, ajr = W().receive(peek=True)
+        fund(ajr, 40_000)
+        fund(ajr, 9_000)
+        mine()
+        W().last = None
+        big, small = sorted(W().vault(jr)['coins'], key=lambda x: -x['value'])
+        body = c.get('/')[2]
+        assert 'of it cannot be spent</a>' in body and 'has never received anything' not in body, body
+        body = c.get('/send')[2]
+        assert f'name="v" value="{jr}"' in body and 'paid 2 times: only one payment can be spent' in body, body
+        body = c.get(f'/vault/{jr}')[2]
+        assert 'Paid twice' in body and f'href="/send?v={jr}">Send one of its payments<' in body, body
+        body = c.get(f'/send?v={jr}')[2]
+        picks = re.findall(r'name="coin" value="([0-9a-f]{64}:\d+)" required( checked)?>', body)
+        assert picks == [(coin_id(big), ' checked'), (coin_id(small), '')] and 'Which payment to spend' in body, body
+
+        def review_one(coin):
+            body = c.post(f'/send/{jr}', {'n': '1', 'unit': 'sats', 'to0': to, 'amt0': '', 'rate': '2', 'action': 'check',
+                                          'coin': coin_id(coin)})[2]
+            assert 'name="left_ok" value="yes" required' in body and f'Stays in vault {jr}' in body, body
+            assert 'stay there and this wallet cannot spend them' in body, body
+            sign = re.search(rf'action="/send/{jr}/sign">(.*?)</form>', body).group(1)
+            form = {k: html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)">', sign)}
+            assert form['coin'] == coin_id(coin), form
+            return dict(form, **typed(phrase, br().ask))
+        assert review_one(small)['coin'] == coin_id(small)              # the other one can be picked too
+        code, _, body = c.post(f'/send/{jr}/sign', dict(review_one(big), then='keep'))     # the box not ticked: no
+        assert code == 400 and 'takes a yes on purpose' in body and W().record(jr) is None, body
+        code, where, _ = c.post(f'/send/{jr}/sign', dict(review_one(big), then='keep', left_ok='yes'))
+        assert (code, where) == (303, f'/vault/{jr}?done=signed'), (code, where)
+        rec = W().record(jr)
+        assert rec['coin']['value'] == 40_000 and rec['amount'] == 40_000 - rec['fee'], rec
+        body = c.get(f'/vault/{jr}?done=signed')[2]          # signed and not sent: the button to send it is there
+        assert 'Send it now (regtest)' in body and 'Exposed' in body, body
+        assert c.post(f'/vault/{jr}/broadcast', {})[:2] == (303, f'/vault/{jr}?done=broadcast')
+        mine()
+        W().last = None
+        vr = W().vault(jr)
+        assert (vr['status'], vr['confirmed'], vr['stuck'], vr['spendable']) == ('exposed', 9_000, 9_000, 0), vr
+        assert f'name="v" value="{jr}"' not in c.get('/send')[2]
+        print('a vault paid twice, one payment spent: ok')
 
         # a stop of the page stops the solver and removes the job files, which hold a vault's secrets: those of its
         # own signings and those a signing that died left; another process's signing keeps its files

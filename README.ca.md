@@ -135,8 +135,8 @@ La configuració (el node, la carpeta de dades, el port, l'idioma...) va per var
 | Signada | la despesa és signada però no emesa |
 | Sortint | la despesa és al mempool |
 | Gastada | la despesa és confirmada |
-| Repetida | més d'un pagament: aquesta versió no la gasta |
-| Exposada | ha rebut diners després de signar-ne la despesa: les obertures ja són públiques |
+| Repetida | més d'un pagament: la seva única despesa n'agafa un, el que triïs; els altres s'hi queden |
+| Exposada | hi ha un pagament que la seva única despesa no agafa: aquesta cartera no el pot gastar |
 | Gastada fora | gastat, després d'obrir la cartera, per una transacció que aquesta còpia no va signar: una altra còpia de la cartera, o algú altre que té les paraules |
 | ALERTA | gastat per una transacció diferent de la que va signar aquesta cartera |
 

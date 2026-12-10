@@ -60,6 +60,7 @@ class Unreachable(ChainError):
 
 class Bitcoind:
     mine = True                             # a node is one's own: the wallet believes it alone
+    partial = True                          # history(spks, start) leaves out what blocks before start hold
 
     def __init__(self, url, cookie=None, user=None, password=None, timeout=120):
         self.url, self.cookie, self.timeout = url.rstrip('/'), cookie, timeout
@@ -203,6 +204,7 @@ def public_url(url):
 
 
 class Esplora:
+    partial = False                         # history() is always whole, whatever start it is given
     """An Esplora server: GET /blocks/tip/height, /address/:a/txs (and /txs/chain/:last for the older ones),
     /tx/:id/hex, /fee-estimates; POST /tx. Each script is read as its address, a few at a time, each thread over a
     connection it keeps open: a public server is much faster that way, and cuts less often whoever asks it."""
@@ -311,6 +313,8 @@ class Esplora:
         return got
 
     def history(self, spks, start=0):
+        """As Bitcoind.history, but always whole: the server sends every transaction of an address anyway, so
+        `start` would save nothing, and leaving out the early ones can make a vault spent long ago look new."""
         want = {bytes(s).hex(): bytes(s) for s in spks}
         out = {s: [] for s in want.values()}
         if not want:
@@ -328,8 +332,6 @@ class Esplora:
         for tx in got.values():
             st = tx.get('status', {})
             height = st.get('block_height') if st.get('confirmed') else None
-            if height is not None and height < start:
-                continue
             rows.append((tx, height, st.get('block_hash') if height is not None else None,
                          st.get('block_time') if height is not None else seen))
         rows.sort(key=lambda t: float('inf') if t[1] is None else t[1])
@@ -405,6 +407,8 @@ class Failover:
     """The default Esplora server and its backup: each call goes to the first, and to the backup when the first does
     not answer, so one company's bad evening does not leave the wallet blind. Only for the default: a server someone
     chose is never swapped for another."""
+    partial = False                         # both are Esplora servers
+
     def __init__(self, first, backup):
         self.first, self.backup = first, backup
 

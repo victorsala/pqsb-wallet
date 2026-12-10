@@ -172,8 +172,8 @@ history: `read -rs W; printf '%s\n' "$W" | python3 -m pqsbw receive; unset W`.
 | Signed | its spend is signed and not sent |
 | Outgoing | its spend is in the mempool |
 | Spent | its spend is confirmed |
-| Paid twice | more than one payment: this version does not spend it |
-| Exposed | paid after its spend was signed: its openings are already public |
+| Paid twice | more than one payment: its one spend takes one of them, the one you pick; the others stay there |
+| Exposed | it holds a payment its one spend does not take: this wallet cannot spend it |
 | Spent elsewhere | spent, after the wallet opened, by a transaction this copy did not sign: another copy of the wallet, or someone else who has the words |
 | ALERT | spent by a transaction other than the one this wallet signed |
 
@@ -191,9 +191,9 @@ holds it).
 
 ## Limits
 
-- Not audited, on mainnet too. Before more than small amounts: a review of the derivation and of the wallet, and
-  spending vaults that were paid twice.
-- One coin per vault, and one spend per vault: PQSB's design, not a shortcut.
+- Not audited, on mainnet too. Before more than small amounts: a review of the derivation and of the wallet.
+- One coin per vault, and one spend per vault: PQSB's design, not a shortcut. A vault paid twice spends one of its
+  coins; the others stay there, and this wallet cannot spend them.
 - A fee of at least 1 sat/vB: a vault cannot be signed again with a higher fee.
 - No new address while the last 19 given are unpaid: an open wallet looks 20 vaults past the last one used (100 when
   it opens, and on Vaults with "Look 100 vaults further").
