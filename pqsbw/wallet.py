@@ -579,6 +579,19 @@ class Wallet:
             return None
         return max(1.0, r) if r else None
 
+    def estimates(self):
+        """The fee rate in sat/vB of every server behind the chain source that gives one, each at least 1: two for the
+        default source, which may not agree."""
+        got = []
+        for src in sources(self.node):
+            try:
+                r = src.fee_rate()
+            except ChainError:
+                r = None
+            if r:
+                got.append(max(1.0, r))
+        return got
+
     def _own_vaults(self):
         """{script: index} of the vaults this wallet knows: as far as its last scan read, or GAP past what it handed
         out and signed."""

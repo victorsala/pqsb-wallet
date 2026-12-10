@@ -1,5 +1,15 @@
 # Changes
 
+## 0.12.6
+
+- Close says first when there are spends signed and not confirmed, which closing forgets: the list, a way back, and
+  a second button to close anyway. A spend that never confirms is gone with the wallet, and its vault would look
+  unspent.
+- The summary before signing warns when the fee is under today's estimate: the spend may never confirm, so copy its
+  hex once signed, to send the same spend again.
+- When the two servers of the default source do not agree on today's fee, the send form gives the range and starts
+  with the first one's.
+
 ## 0.12.5
 
 - Preferences lists the networks from play to real: regtest, signet, mainnet.

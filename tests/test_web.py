@@ -537,6 +537,15 @@ def main():
         body = c.get(f'/vault/{k2}?done=unsent')[2]       # with the chain back: the movements, and no note with no reason
         assert 'could not be sent' not in body and 'The chain could not be read' not in body, body
         assert 'Send it now (regtest)' in body and 'Movements' in body, body
+        # Close with a spend signed and not confirmed: the page says what closing forgets, and nothing closes until a
+        # second yes
+        code, _, body = c.post('/close', {})
+        assert code == 200 and 'Before you close' in body and f'href="/vault/{k2}"' in body and W() is not None, body
+        assert 'signed, not sent' in body and f'href="/vault/{j}"' in body and 'sent, waiting in the mempool' in body, body
+        assert 'name="sure" value="yes"' in body and 'Close anyway' in body and 'href="/">Back to the wallet<' in body, body
+        assert c.post(f'/vault/{k2}/broadcast', {})[0] == 303
+        mine()
+        W().last = None
         print('sign and send: ok')
 
         # a vault paid twice: the page spends one of its payments, the one picked (the largest unless another is),
@@ -557,6 +566,16 @@ def main():
         body = c.get(f'/send?v={jr}')[2]
         picks = re.findall(r'name="coin" value="([0-9a-f]{64}:\d+)" required( checked)?>', body)
         assert picks == [(coin_id(big), ' checked'), (coin_id(small), '')] and 'Which payment to spend' in body, body
+
+        # two servers that do not agree on the fee: the form gives the range, and starts with the first one's
+        W().estimates = lambda: [3.0, 41.26]
+        W().node.fee_rate = lambda: 3.0
+        try:
+            body = html.unescape(c.get(f'/send?v={jr}')[2])
+        finally:
+            del W().estimates, W().node.fee_rate
+        assert 'do not agree on today’s fee: between 3 and 41.3 sat/vB. The form starts with 3.' in body, body
+        assert 'name="rate" value="3.0"' in body and 'do not agree' not in c.get(f'/send?v={jr}')[2], body
 
         def review_one(coin):
             body = c.post(f'/send/{jr}', {'n': '1', 'unit': 'sats', 'to0': to, 'amt0': '', 'rate': '2', 'action': 'check',

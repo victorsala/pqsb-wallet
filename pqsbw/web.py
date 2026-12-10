@@ -541,6 +541,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self._redirect('/new')
                     return self._redirect('/')
                 if p == ['close']:                  # close the wallet: this browser forgets everything
+                    waiting = [] if f.get('sure') == 'yes' else self._unconfirmed()
+                    if waiting:                     # spends that closing would forget: say so first
+                        return self.page_close(waiting)
                     self.site.forget(self.browser)
                     return self._redirect('/?done=closed')
                 if p == ['rescan']:
@@ -856,6 +859,30 @@ class Handler(BaseHTTPRequestHandler):
         return (f'<p class="note">{e(t("The node is still syncing: block {h} of {all}. Wait for it before you open a wallet.", h=count(sync[0]), all=count(sync[1])))}</p>'
                 if sync else '')
 
+    def _unconfirmed(self):
+        """The vaults with a spend signed and not confirmed, as (index, sent or not): closing forgets them. With the
+        chain out of reach, those signed since the wallet opened."""
+        try:
+            return [(v['index'], not v['unsent']) for v in self._scan()['vaults'] if v['unsent'] or v['outgoing']]
+        except ChainError:
+            return [(i, bool(r.get('broadcast'))) for i, r in sorted(self.w._records().items()) if r and not r.get('recovered')]
+
+    def page_close(self, waiting):
+        """Close was asked with spends signed and not confirmed: what closing forgets, and a second button."""
+        rows = ''.join(f'<a class="item" href="/vault/{i}"><span class="ic wait">{_SVG.format(ICON["send"])}</span>'
+                       f'<span class="t">Vault {i}</span><span class="amt r"></span>'
+                       f'<span class="d">{e(t("sent, waiting in the mempool") if sent else t("signed, not sent"))}</span></a>'
+                       for i, sent in waiting)
+        what = plural(len(waiting), '{n} spend is not confirmed yet', '{n} spends are not confirmed yet')
+        body = (f'<h1>{e(t("Before you close"))}</h1><p class="note">{e(what)}. '
+                f'{e(t("This wallet keeps nothing: closed, it forgets them. One that confirms shows again when you open the wallet. One that never does is gone, and its vault will look as if it had never been spent: signing it again, with another spend, would be a second signature."))}</p>'
+                f'<div class="list">{rows}</div>'
+                f'<p class="mut">{e(t("To be safe, open each one and copy its transaction in hex: with it, the same spend can be sent again, from any node."))}</p>'
+                f'<a class="btn wide" href="/">{e(t("Back to the wallet"))}</a>'
+                f'<form method="post" action="/close">{self._csrf()}<input type="hidden" name="sure" value="yes">'
+                f'<button class="btn sec wide">{e(t("Close anyway"))}</button></form>')
+        self._page(t('Close'), body)
+
     def _saved(self, done):
         """What home, or the first page, says after Preferences was saved."""
         return {'saved': t('Preferences saved.'),
@@ -1091,7 +1118,10 @@ class Handler(BaseHTTPRequestHandler):
         est = max(1.0, est) if est else None
         if rate in (None, ''):
             rate = round(est, 1) if est else {'regtest': 2.0, 'signet': 1.0}.get(w.network, '')
-        hint = (t('The node recommends {r} sat/vB.', r=num(round(est, 1))) if est else
+        said = sorted({round(r, 1) for r in w.estimates()}) if est else []
+        hint = (t('The servers do not agree on today’s fee: between {a} and {b} sat/vB. The form starts with {r}.',
+                  a=num(said[0]), b=num(said[-1]), r=num(round(est, 1))) if len(said) > 1 else
+                t('The node recommends {r} sat/vB.', r=num(round(est, 1))) if est else
                 t('The node has no estimate: on {net} 1 sat/vB is enough.', net=w.network) if w.network in TEST_NETWORKS else
                 t('The server gives no estimate: write a fee rate (mempool.space shows today’s).'))
         lines = ''
@@ -1141,6 +1171,9 @@ class Handler(BaseHTTPRequestHandler):
                    f'{e(t("Yes, I want to pay this fee: {fee}.", fee=amount(p["fee"])))}</span></label>')
         else:
             box = ''
+        est = self.w._estimate()            # a fee under today's estimate may never confirm, and nothing is kept
+        low = (f'<p class="note">{e(t("This fee is under today’s estimate, {r} sat/vB: the spend may take long to confirm, or never do. This wallet keeps nothing, and a vault cannot be signed again with a higher fee: once signed, copy its transaction in hex from the vault’s page, to send the same spend again if it is dropped.", r=num(round(est, 1))))}</p>'
+               if est and p['paid_rate'] < est else '')
         left = ''
         if p['left']:                       # the other payments of the vault: they stay, and it takes a yes
             left = (f'<div class="item"><span class="ic bad">{_SVG.format(ICON["warn"])}</span><span class="t">{e(t("Stays in vault {i}", i=i))}</span>'
@@ -1163,7 +1196,7 @@ class Handler(BaseHTTPRequestHandler):
                 f'<div class="item"><span class="ic out">%</span><span class="t">{e(t("Fee"))}</span><span class="amt r">{amount_n(p["fee"])}</span>'
                 f'<span class="d">{e(t("{r} sat/vB, up to {n} vB", r=num(p["fee_rate"]), n=count(p["most_vsize"])) if not p["change_to_fee"] else t("{r} sat/vB with the change, {n} vB", r=num(round(p["paid_rate"], 1)), n=count(p["most_vsize"])))}</span></div>{left}</div>'
                 f'<div class="hero"><div class="k">{e(t("Leaves the wallet"))}</div><div class="v">{amount_n(p["amount"] + p["fee"])}<small>{unit()}</small></div></div>'
-                f'{dropped}{high}'
+                f'{dropped}{high}{low}'
                 f'<p class="note">{t("A vault is signed <b>only once</b>. Once signed, this spend is the only one it will have: if you do not send it, the money stays in the vault but you cannot make any other.")}</p>'
                 f'<form method="post" action="/send/{i}/sign">{self._csrf()}{signs}'
                 f'<p class="mut">{e(t("To sign, type these three of your 12 words."))}</p>{self._ask(self._three(keep=error is not None), error)}{box}'

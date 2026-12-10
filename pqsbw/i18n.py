@@ -148,6 +148,21 @@ CA = {
     'Exposed': 'Exposada',
     'it holds a payment its one spend does not take: this wallet cannot spend it':
         'hi ha un pagament que la seva única despesa no agafa: aquesta cartera no el pot gastar',
+    # closing with spends not confirmed, and a fee under the estimate
+    'The servers do not agree on today’s fee: between {a} and {b} sat/vB. The form starts with {r}.':
+        "Els servidors no coincideixen en la comissió d'avui: entre {a} i {b} sat/vB. El formulari comença amb {r}.",
+    'Before you close': 'Abans de tancar',
+    '{n} spend is not confirmed yet': 'Hi ha {n} despesa sense confirmar',
+    '{n} spends are not confirmed yet': 'Hi ha {n} despeses sense confirmar',
+    'This wallet keeps nothing: closed, it forgets them. One that confirms shows again when you open the wallet. One that never does is gone, and its vault will look as if it had never been spent: signing it again, with another spend, would be a second signature.':
+        "Aquesta cartera no desa res: un cop tancada, les oblida. La que es confirmi tornarà a sortir quan obris la cartera. La que no es confirmi mai es perd, i el seu vault semblarà que no s'ha gastat mai: tornar-lo a signar, amb una altra despesa, seria una segona signatura.",
+    'sent, waiting in the mempool': 'enviada, esperant al mempool',
+    'To be safe, open each one and copy its transaction in hex: with it, the same spend can be sent again, from any node.':
+        "Per anar segur, obre cadascuna i copia'n la transacció en hex: amb això, la mateixa despesa es pot tornar a enviar, des de qualsevol node.",
+    'Back to the wallet': 'Torna a la cartera',
+    'Close anyway': 'Tanca igualment',
+    'This fee is under today’s estimate, {r} sat/vB: the spend may take long to confirm, or never do. This wallet keeps nothing, and a vault cannot be signed again with a higher fee: once signed, copy its transaction in hex from the vault’s page, to send the same spend again if it is dropped.':
+        "Aquesta comissió és per sota de l'estimació d'avui, {r} sat/vB: la despesa pot trigar molt a confirmar-se, o no fer-ho mai. Aquesta cartera no desa res, i un vault no es pot tornar a signar amb més comissió: un cop signada, copia'n la transacció en hex de la pàgina del vault, per tornar a enviar la mateixa despesa si la descarten.",
     # the fingerprint of a wallet
     'The fingerprint of this wallet: the same 12 words always show the same one. If it is not the one you wrote down, a word is wrong: close it and type them again.':
         "L'empremta d'aquesta cartera: les mateixes 12 paraules donen sempre la mateixa. Si no és la que vas apuntar, hi ha una paraula malament: tanca-la i torna-les a escriure.",
