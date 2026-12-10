@@ -529,8 +529,6 @@ class Handler(BaseHTTPRequestHandler):
             if not self.app.lock.acquire(timeout=1):
                 return self._error(t('the wallet is busy (signing?): try again in a while'))
             try:
-                if p == ['preferences', 'chain']:
-                    return self.post_chain(f)
                 w = self.w
                 if w is None:
                     if p == ['open']:
@@ -597,13 +595,17 @@ class Handler(BaseHTTPRequestHandler):
             self._error(t('internal error: see the service log'), 500)
 
     # ------------------------------------------------------------ preferences
-    def page_prefs(self, done=None, error=None, typed=None):
+    def page_prefs(self, done=None, error=None, typed=None, picked=None):
+        """picked: the App whose network is ticked (the page's, unless a form that was refused ticked another)."""
         def pick(name, current, items):     # items: (value, name shown, what it is)
             return ''.join(f'<label class="pick"><input type="radio" name="{name}" value="{e(v)}"'
                            f'{" checked" if v == current else ""}><span class="t">{e(shown)}</span>'
                            f'<span class="d">{e(about)}</span></label>' for v, shown, about in items)
-        apps = self.site.apps.values()
-        nets = pick('net', self.app.network, [(a.network, a.network, t(ABOUT_NET[a.network])) for a in apps])
+        picked = picked or self.app
+        nets = ''.join(f'<div class="netpick"><label class="pick"><input type="radio" name="net" value="{e(a.network)}"'
+                       f'{" checked" if a is picked else ""}><span class="t">{e(a.network)}</span>'
+                       f'<span class="d">{e(t(ABOUT_NET[a.network]))}</span></label>'
+                       f'<div class="sub">{self._chain_form(a, typed or {})}</div></div>' for a in self.site.apps.values())
         only = ('' if len(self.site.apps) > 1 else
                 f'<p class="hint">{e(t("This server offers only {net}: PQSBW_NETWORKS says which networks it offers.", net=self.app.network))}</p>')
         langs = pick('lang', lang(), [(k, v, '') for k, v in LANGS.items()])
@@ -620,21 +622,22 @@ class Handler(BaseHTTPRequestHandler):
                  if self.w else '')
         body = (f'<h1>{e(t("Preferences"))}</h1>{note}'
                 f'<form method="post" action="/preferences">{self._csrf()}'
-                f'<h2>{e(t("Network"))}</h2><p class="mut">{e(t("The same words open another wallet on each network."))}'
-                f'{" " + e(t("Changing the network closes the wallet.")) if self.w else ""}</p>{nets}{only}'
+                f'<h2 id="chain">{e(t("Network and chain server"))}</h2>'
+                f'<p class="mut">{e(t("Pick the network and, under it, where its chain is read from. The same words open another wallet on each network."))}'
+                f' {e(t("Changing the network closes the wallet.") if self.w else t("Changing the network goes back to the first page."))}</p>'
+                f'{nets}{only}'
                 f'<h2>{e(t("Language"))}</h2>{langs}'
                 f'<h2>{e(t("Unit"))}</h2>{units}<p class="hint">{e(t("Fees are always in sat/vB."))}</p>'
                 f'<button class="btn wide">{e(t("Save"))}</button></form>'
-                f'{self._chain_form(typed or {})}'
                 f'{close}<p class="hint">pqsb-wallet {e(VERSION)}</p>')
         self._page(t('Preferences'), body)
 
-    def _chain_form(self, typed):
-        """Where this network's wallet reads the chain, and a form to change it (when the page may)."""
-        a = self.app
-        head = (f'<h2 id="chain">{e(t("Chain server"))}</h2><p class="mut">'
-                f'{e(t("It reads the {net} chain from {where}.", net=a.network, where=a.node.describe()))}</p>')
-        asked = [s for s in chain.witnesses(a.node, a.network) if s not in chain.sources(a.node)]
+    def _chain_form(self, a, typed):
+        """Where the network of a reads the chain, and the fields to change it (when the page may), for the one form
+        of Preferences: each field's name ends with the network, as only the ticked network's are read."""
+        n = a.network
+        head = f'<p class="mut">{e(t("It reads the {net} chain from {where}.", net=n, where=a.node.describe()))}</p>'
+        asked = [s for s in chain.witnesses(a.node, n) if s not in chain.sources(a.node)]
         if asked:
             head += (f'<p class="mut">{e(t("A server alone could make up a coin: before signing, the wallet also asks {who} about it.", who=t(" and ").join(chain.public_url(s.url) for s in asked)))}</p>')
         elif isinstance(a.node, chain.Esplora):
@@ -642,85 +645,106 @@ class Handler(BaseHTTPRequestHandler):
         if not a.default:
             return head
         own = chain.own_settings(a.dir)
-        kind = typed.get('chain') or own.get('chain') or 'default'
+        mine = {k[:-len(n) - 1]: v for k, v in typed.items() if k.endswith('_' + n)}     # what was typed for this network
+        kind = mine.get('chain') or own.get('chain') or 'default'
         try:
             default = a.default().describe()
         except ChainError as x:
             default = str(x)
 
         def opt(v, shown, about):
-            return (f'<label class="pick"><input type="radio" name="chain" value="{v}"{" checked" if v == kind else ""}>'
+            return (f'<label class="pick"><input type="radio" name="chain_{n}" value="{v}"{" checked" if v == kind else ""}>'
                     f'<span class="t">{e(shown)}</span><span class="d">{e(about)}</span></label>')
 
         def field(name, label, kind_='text', value='', more=''):
-            return (f'<label class="f">{e(label)}</label><input type="{kind_}" name="{name}" value="{e(value)}" '
+            return (f'<label class="f">{e(label)}</label><input type="{kind_}" name="{name}_{n}" value="{e(value)}" '
                     f'autocomplete="off" spellcheck="false"{more}>')
-        pick = typed or own
-        public = [u for u in (DEFAULT_ESPLORA.get(a.network), BACKUP_ESPLORA.get(a.network)) if u]
-        servers = ('<datalist id="esplora-servers">' + ''.join(f'<option value="{e(u)}">' for u in public)
+        pick = mine or own
+        public = [u for u in (DEFAULT_ESPLORA.get(n), BACKUP_ESPLORA.get(n)) if u]
+        servers = (f'<datalist id="esplora-servers-{n}">' + ''.join(f'<option value="{e(u)}">' for u in public)
                    + '</datalist>' if public else '')    # the browser offers them in the field, no script needed
-        return (head + f'<form method="post" action="/preferences/chain">{self._csrf()}'
+        return (head
                 + opt('default', t('The default'), default)
                 + opt('esplora', t('An Esplora server'), t('mempool.space, Blockstream or one of your own; nothing to download'))
                 + opt('bitcoind', t('Your own Bitcoin Core node'), t('with -blockfilterindex=1, and a user and password (rpcauth)'))
                 + '<div class="card">' + field('esplora', t('Esplora server'), 'url', pick.get('esplora') or (public[:1] or [''])[0],
-                                               ' list="esplora-servers"' if public else '') + servers
-                + (f'<label class="agree"><input type="checkbox" name="esplora_mine" value="yes"'
+                                               f' list="esplora-servers-{n}"' if public else '') + servers
+                + (f'<label class="agree"><input type="checkbox" name="esplora_mine_{n}" value="yes"'
                    f'{" checked" if pick.get("esplora_mine") in (True, "yes") else ""}> '
                    f'{e(t("This Esplora server is my own: believe it alone. Otherwise, before signing, the wallet also asks the default servers about the coin."))}</label>'
                    if public else '')
                 + field('rpc', t('Bitcoin Core: address'), 'url', pick.get('rpc', '')) + field('rpc_user', t('Bitcoin Core: user'), 'text', pick.get('rpc_user', ''))
                 + field('rpc_password', t('Bitcoin Core: password'), 'password')
                 + f'<p class="hint">{e(t("A public server sees the addresses of your vaults and your IP address, and you trust it for what it says is on the chain. Your own node shows nothing to anyone."))}</p></div>'
-                + f'<p class="hint">{e(t("It is the server of this page, for every wallet of {net}: whoever can open this page can change it.", net=a.network))}</p>'
-                + f'<button class="btn sec wide">{e(t("Connect"))}</button></form>')
+                + f'<p class="hint">{e(t("It is the server of this page, for every wallet of {net}: whoever can open this page can change it.", net=n))}</p>')
 
-    def post_chain(self, f):
-        """Change where this network's wallet reads the chain: a source that answers is kept in its folder's
-        config.json, which wins over the config; the default takes that file away."""
-        a, kind = self.app, f.get('chain')
+    def _chain_asked(self, a, f):
+        """What the form asks of the chain server of a's network: None if it is the one a has already (so saving a
+        language connects to nothing), a text if it is refused, else (its settings, or None for the default; the
+        source, which answered and is on that network)."""
+        n = a.network
+        kind, now = f.get(f'chain_{n}'), chain.own_settings(a.dir)
+        was = now.get('chain') or 'default'
         if not a.default or kind not in ('default', 'esplora', 'bitcoind'):
-            return self._redirect('/preferences')
+            return None
         url = re.compile(r'https?://[^\s<>"]+')
         if kind == 'esplora':
-            own = {'chain': 'esplora', 'esplora': f.get('esplora', '').strip(), 'esplora_mine': f.get('esplora_mine') == 'yes'}
+            own = {'chain': 'esplora', 'esplora': f.get(f'esplora_{n}', '').strip(), 'esplora_mine': f.get(f'esplora_mine_{n}') == 'yes'}
+            if was == kind and own['esplora'] == now.get('esplora') and own['esplora_mine'] == bool(now.get('esplora_mine')):
+                return None
             if not url.fullmatch(own['esplora']):
-                return self.page_prefs(error=t('The Esplora server is an address that starts with https:// (or http://).'), typed=f)
+                return t('The Esplora server is an address that starts with https:// (or http://).')
         elif kind == 'bitcoind':
-            own = {'chain': 'bitcoind', 'rpc': f.get('rpc', '').strip(), 'rpc_user': f.get('rpc_user', '').strip(),
-                   'rpc_password': f.get('rpc_password', '')}
+            own = {'chain': 'bitcoind', 'rpc': f.get(f'rpc_{n}', '').strip(), 'rpc_user': f.get(f'rpc_user_{n}', '').strip(),
+                   'rpc_password': f.get(f'rpc_password_{n}', '')}
+            if was == kind and not own['rpc_password'] and (own['rpc'], own['rpc_user']) == (now.get('rpc'), now.get('rpc_user')):
+                return None                 # the password is never written back to the page: blank keeps the one it has
             if not url.fullmatch(own['rpc']) or not own['rpc_user'] or not own['rpc_password']:
-                return self.page_prefs(error=t('Your node needs its address (http://...), a user and a password.'), typed=f)
+                return t('Your node needs its address (http://...), a user and a password.')
+        elif was == 'default':
+            return None
         else:
             own = None
         try:
-            node = chain.source(a.network, **own) if own else a.default()
+            node = chain.source(n, **own) if own else a.default()
             node.tip()
             on = chain.network_of(node)
         except ChainError as x:
-            return self.page_prefs(error=t('Could not connect, so nothing changed: {why}', why=str(x)),
-                                   typed={k: v for k, v in f.items() if k != 'rpc_password'})
-        if on != a.network:                 # a mainnet server named for signet, say: its answers would be of no use
-            return self.page_prefs(error=t('That server is on {on}, not on {net}, so nothing changed.',
-                                           on=on or t('another chain'), net=a.network),
-                                   typed={k: v for k, v in f.items() if k != 'rpc_password'})
-        path = os.path.join(a.dir, 'config.json')
-        if own:
-            os.makedirs(a.dir, mode=0o700, exist_ok=True)
-            write_private(path, json.dumps(own) + '\n')
-        elif os.path.exists(path):
-            os.remove(path)
-        a.use(node)
-        self._redirect('/preferences?done=chain')
+            return t('Could not connect, so nothing changed: {why}', why=str(x))
+        if on != n:                         # a mainnet server named for signet, say: its answers would be of no use
+            return t('That server is on {on}, not on {net}, so nothing changed.', on=on or t('another chain'), net=n)
+        return own, node
 
     def post_prefs(self, f):
+        """The one form of Preferences: the network, its chain server, the language and the unit. A chain server that
+        does not answer changes nothing at all. A source that answers is kept in its network's config.json, which wins
+        over the config; the default takes that file away. Another network closes the wallet and goes to the first
+        page."""
+        a = self.site.apps.get(f.get('net')) or self.app
+        asked = self._chain_asked(a, f)
+        if isinstance(asked, str):
+            return self.page_prefs(error=asked, picked=a, typed={k: v for k, v in f.items() if not k.startswith('rpc_password')})
+        if asked:
+            own, node = asked
+            if not a.lock.acquire(timeout=1):
+                return self._error(t('the wallet is busy (signing?): try again in a while'))
+            try:
+                path = os.path.join(a.dir, 'config.json')
+                if own:
+                    os.makedirs(a.dir, mode=0o700, exist_ok=True)
+                    write_private(path, json.dumps(own) + '\n')
+                elif os.path.exists(path):
+                    os.remove(path)
+                a.use(node)
+            finally:
+                a.lock.release()
         keep = [(name, f.get(field)) for name, field, ok in ((LANG_COOKIE, 'lang', LANGS), (UNIT_COOKIE, 'unit', UNITS),
                                                              (NET_COOKIE, 'net', self.site.apps)) if f.get(field) in ok]
         moved = f.get('net') in self.site.apps and f['net'] != self.app.network
         closed = moved and self.w is not None
         if moved:                           # one wallet a browser: another network closes it
             self.site.forget(self.browser)
-        self._redirect('/?done=closed' if closed else '/' if moved else '/preferences?done=saved',
+        self._redirect('/?done=closed' if closed else '/' if moved else '/preferences?done=chain' if asked else '/preferences?done=saved',
                        [('Set-Cookie', f'{k}={v}{KEEP}') for k, v in keep])
 
     # ------------------------------------------------------------ no wallet open: open one with its words, or make one

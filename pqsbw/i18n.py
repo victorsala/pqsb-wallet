@@ -199,7 +199,10 @@ CA = {
     # every page
     'PQSB wallet': 'Cartera PQSB',
     'Preferences': 'Preferències',
-    'Network': 'Xarxa',
+    'Network and chain server': 'Xarxa i servidor de la cadena',
+    'Pick the network and, under it, where its chain is read from. The same words open another wallet on each network.':
+        "Tria la xarxa i, a sota, d'on se'n llegeix la cadena. Les mateixes paraules obren una altra cartera a cada xarxa.",
+    'Changing the network goes back to the first page.': 'Canviar de xarxa torna a la portada.',
     'a private test chain of this machine, with coins made on demand':
         "una cadena de proves privada d'aquesta màquina, amb monedes fetes quan cal",
     'the public test network: its coins have no value': 'la xarxa de proves pública: les seves monedes no tenen valor',
@@ -214,7 +217,6 @@ CA = {
     'Fees are always in sat/vB.': 'Les comissions sempre van en sat/vB.',
     'Save': 'Desa',
     'Connected: it reads the chain from {where}.': 'Connectada: ara llegeix la cadena des de: {where}.',
-    'Chain server': 'Servidor de la cadena',
     'It reads the {net} chain from {where}.': 'Llegeix la cadena de {net} des de: {where}.',
     'That server is on {on}, not on {net}, so nothing changed.': "Aquest servidor és de {on}, no de {net}, i no s'ha canviat res.",
     'another chain': 'una altra cadena',
@@ -233,7 +235,6 @@ CA = {
     'chain. Your own node shows nothing to anyone.':
         "Un servidor públic veu les adreces dels teus vaults i la teva IP, i et refies del que diu que hi ha a la cadena. "
         "El teu node no ensenya res a ningú.",
-    'Connect': 'Connecta',
     'The Esplora server is an address that starts with https:// (or http://).':
         "El servidor Esplora és una adreça que comença per https:// (o http://).",
     'Your node needs its address (http://...), a user and a password.':
@@ -502,8 +503,6 @@ CA = {
         'Tanca',
     'Open a wallet':
         'Obre una cartera',
-    'The same words open another wallet on each network.':
-        'Les mateixes paraules obren una cartera diferent a cada xarxa.',
     'Changing the network closes the wallet.':
         'Canviar de xarxa tanca la cartera.',
     'It is the server of this page, for every wallet of {net}: whoever can open this page can change it.':

@@ -1,5 +1,13 @@
 # Changes
 
+## 0.12.1
+
+- Preferences is one form with one Save button. Each network has its chain server under it, shown when the network
+  is ticked: pick the network, pick its server, save. "Connect" is gone.
+- A chain server that does not answer, or is on another network, saves nothing at all. Saving with the server as it
+  was connects to nothing.
+- Another network goes back to the first page, as before, closing the wallet if one is open.
+
 ## 0.12.0
 
 - A fingerprint for each wallet, as `3f9a-12c4`: shown with new words, to write down next to them, and at the top of

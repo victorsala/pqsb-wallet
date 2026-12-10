@@ -145,7 +145,9 @@ def main():
         assert code == 200 and 'action="/open"' in body and 'name="block" value="0"' in body and 'class="back"' in body, body
         body = c.get('/preferences')[2]
         assert 'name="lang" value="ca"' in body and 'action="/lock"' not in body and 'offers only regtest' in body, body
-        assert 'action="/preferences/chain"' in body, body       # the server's, not a wallet's: no words to change it
+        assert 'name="chain_regtest"' in body and 'action="/preferences/chain"' not in body, body      # one form, one Save
+        assert body.count('<form ') == 1 and body.count('<button') == 1 and '>Save</button>' in body, body
+        assert '<div class="sub">' in body and 'goes back to the first page' in body, body
         for path in ('/vaults', '/close', '/import', '/receive'):
             assert c.get(path)[:2] == (303, '/'), path
         assert c.post('/rescan', {})[:2] == (303, '/') and c.post('/close', {})[:2] == (303, '/')
@@ -620,14 +622,16 @@ def main():
         fake = FakeEsplora(node)
 
         def chain(form, net='regtest'):
-            return c.post('/preferences/chain', form)
+            """Save Preferences with this chain server for the network ticked: its fields are named by network."""
+            return c.post('/preferences', {'net': net, 'lang': 'en', 'unit': 'sats', **{f'{k}_{net}': v for k, v in form.items()}})
         try:
             body = c.get('/preferences')[2]
-            assert 'It reads the regtest chain from Bitcoin Core' in body and 'name="chain" value="default" checked' in body, body
+            assert 'It reads the regtest chain from Bitcoin Core' in body and 'name="chain_regtest" value="default" checked' in body, body
             assert 'whoever can open this page can change it' in body and not re.search(r'name="p\d', body), body
             before = W().scan()['total']
             code, _, body = chain({'chain': 'esplora', 'esplora': 'http://127.0.0.1:9'})
             assert code == 200 and 'Could not connect, so nothing changed' in body and 'value="http://127.0.0.1:9"' in body, body
+            assert 'name="chain_regtest" value="esplora" checked' in body and not c.set, (c.set, body)   # nothing saved at all
             assert not os.path.exists(os.path.join(d, 'config.json')) and app.node is node
             body = chain({'chain': 'bitcoind', 'rpc': 'http://127.0.0.1:9', 'rpc_user': '', 'rpc_password': 'x'})[2]
             assert 'needs its address' in body and app.node is node, body
@@ -635,9 +639,9 @@ def main():
             code, _, body = chain({'chain': 'esplora', 'esplora': fake.url}, 'signet')
             assert code == 200 and 'That server is on regtest, not on signet, so nothing changed' in body, body
             assert not os.path.exists(os.path.join(d, 'config.json')) and app.node is node
-            assert 'list="esplora-servers"' in body and '<option value="https://blockstream.info/signet/api">' in body, body
+            assert 'list="esplora-servers-signet"' in body and '<option value="https://blockstream.info/signet/api">' in body, body
             body = c.get('/preferences')[2]     # the network's public server, written in the field
-            assert 'name="esplora" value="https://mempool.space/signet/api"' in body, body
+            assert 'name="esplora_signet" value="https://mempool.space/signet/api"' in body, body
             app.network = 'regtest'
             assert 'esplora-servers' not in c.get('/preferences')[2]     # regtest has no public server
             app.use(Esplora('http://127.0.0.1:9', 'regtest'))           # a source that fails: the page says where to change it
@@ -647,6 +651,12 @@ def main():
             code, where, _ = chain({'chain': 'esplora', 'esplora': fake.url})
             assert (code, where) == (303, '/preferences?done=chain'), (code, where)
             assert isinstance(app.node, Esplora) and W().node is app.node
+            # saved again as it is, or with another language only: it connects to nothing, and the source stays
+            got = app.node
+            assert chain({'chain': 'esplora', 'esplora': fake.url})[:2] == (303, '/preferences?done=saved') and app.node is got
+            assert c.post('/preferences', {'net': 'regtest', 'lang': 'ca', 'unit': 'btc'})[:2] == (303, '/preferences?done=saved')
+            assert app.node is got and chain({'chain': 'bitcoind', 'rpc': '', 'rpc_user': '', 'rpc_password': ''})[0] == 200
+            assert app.node is got and json.load(open(os.path.join(d, 'config.json')))['chain'] == 'esplora'
             assert oct(os.stat(os.path.join(d, 'config.json')).st_mode & 0o777) == '0o600'
             body = c.get('/preferences?done=chain')[2]
             assert f'Connected: it reads the chain from Esplora, {fake.url}' in body and 'value="esplora" checked' in body, body
@@ -655,7 +665,7 @@ def main():
             app.network = 'signet'          # a single server on signet: the default ones are asked too, and named
             body = c.get('/preferences')[2]
             assert ('also asks https://mempool.space/signet/api and https://blockstream.info/signet/api about it' in body
-                    and 'name="esplora_mine" value="yes">' in body), body
+                    and 'name="esplora_mine_signet" value="yes">' in body), body
             app.network = 'regtest'
             assert chain({'chain': 'esplora', 'esplora': fake.url, 'esplora_mine': 'yes'})[0] == 303
             assert json.load(open(os.path.join(d, 'config.json')))['esplora_mine'] is True and app.node.mine
@@ -669,6 +679,7 @@ def main():
             code, where, _ = chain({'chain': 'default'})
             assert (code, where) == (303, '/preferences?done=chain') and app.node is node
             assert not os.path.exists(os.path.join(d, 'config.json'))
+            assert chain({'chain': 'default'})[:2] == (303, '/preferences?done=saved') and app.node is node
         finally:
             fake.close()
             app.network = 'regtest'

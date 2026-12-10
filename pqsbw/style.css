@@ -78,6 +78,7 @@ label.f{display:block;margin:.2rem 0 .3rem;color:var(--mut);font-size:.85rem}.hi
 border:1px solid var(--line);border-radius:var(--r);background:var(--card);margin-bottom:.6rem;cursor:pointer}
 .pick:has(input:checked){border-color:var(--acc);box-shadow:0 0 0 2px var(--acc2)}
 .pick input{width:1.2rem;height:1.2rem;accent-color:var(--acc);grid-row:span 2}
+.netpick .sub{display:none;margin:0 0 1.2rem 1.4rem}.netpick:has(>.pick>input:checked) .sub{display:block}
 .pick.off{opacity:.6;cursor:default}.pick .t{font-weight:600}.pick .d{color:var(--mut);font-size:.8rem;grid-column:2}
 .pick .amt{font-weight:650;font-variant-numeric:tabular-nums;grid-row:span 2}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:.45rem 1.2rem;margin:0}dt{color:var(--mut)}dd{margin:0}
