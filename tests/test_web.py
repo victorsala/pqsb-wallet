@@ -740,7 +740,7 @@ def main():
             assert json.load(open(os.path.join(d, 'config.json')))['esplora_mine'] is False
             app.network = 'signet'          # a single server on signet: the default ones are asked too, and named
             body = c.get('/preferences')[2]
-            assert ('also asks https://blockstream.info/signet/api and https://mempool.space/signet/api about it' in body
+            assert ('also asks https://blockstream.info/signet/api and https://mempool.space/signet/api and https://mempool.emzy.de/signet/api about it' in body
                     and 'name="esplora_mine_signet" value="yes">' in body), body
             app.network = 'regtest'
             assert chain({'chain': 'esplora', 'esplora': fake.url, 'esplora_mine': 'yes'})[0] == 303

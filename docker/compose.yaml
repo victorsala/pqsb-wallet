@@ -10,7 +10,7 @@ name: pqsb-wallet
 
 services:
   wallet:
-    image: pqsb-wallet:0.12.10
+    image: pqsb-wallet:0.12.11
     build:
       context: ..
       dockerfile: docker/Dockerfile

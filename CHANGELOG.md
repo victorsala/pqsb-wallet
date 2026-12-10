@@ -1,5 +1,12 @@
 # Changes
 
+## 0.12.11
+
+- A third default server on signet and mainnet, mempool.emzy.de, after Blockstream's and mempool.space's.
+- A chain server that is down no longer stops a signing: it says nothing either way, so it is left out, as long as
+  one server answers. Only what the servers say stops it: a coin one of them does not show confirmed, unspent and
+  alone.
+
 ## 0.12.10
 
 - Signet reads the chain from Blockstream's server first, as mainnet does, and from mempool.space's when it does

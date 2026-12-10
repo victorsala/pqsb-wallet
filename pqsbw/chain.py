@@ -477,7 +477,7 @@ class Failover:
     def syncing(self): return None
 
     def describe(self):
-        return f'{self.first.describe()} ({public_url(self.backup.url)} when it does not answer)'
+        return f'{self.first.describe()} ({" or ".join(public_url(s.url) for s in self.servers[1:])} when it does not answer)'
 
 
 def sources(node):
@@ -496,7 +496,7 @@ def witnesses(node, network):
     if isinstance(node, Failover) or getattr(node, 'mine', False):
         return got
     have = {getattr(s, 'url', None) for s in got}
-    for url in (DEFAULT_ESPLORA.get(network), BACKUP_ESPLORA.get(network)):
+    for url in (DEFAULT_ESPLORA.get(network), *BACKUP_ESPLORA.get(network, ())):
         if url and url.rstrip('/') not in have:
             if (url, network) not in _public:
                 _public[(url, network)] = Esplora(url, network)
@@ -538,7 +538,7 @@ def source(network, chain, esplora=None, rpc=None, cookie=None, rpc_user=None, r
         if not esplora:
             raise ChainError(f'{network}: no Esplora server named (esplora = "https://...")')
         if esplora.rstrip('/') == DEFAULT_ESPLORA.get(network) and BACKUP_ESPLORA.get(network):
-            return Failover(Esplora(esplora, network), Esplora(BACKUP_ESPLORA[network], network))
+            return Failover(Esplora(esplora, network), *(Esplora(u, network) for u in BACKUP_ESPLORA[network]))
         return Esplora(esplora, network, mine=bool(esplora_mine))
     if chain == 'bitcoind':
         return Bitcoind(rpc, cookie=None if rpc_user else cookie, user=rpc_user, password=rpc_password)

@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from pqsbw import bip39
-from pqsbw.chain import Bitcoind, ChainError, Esplora, Failover, _esplora_tx, network_of
+from pqsbw.chain import Bitcoind, ChainError, Esplora, Failover, Unreachable, _esplora_tx, network_of
 from pqsbw.core.store import JobFolder, MemoryStore, memory_folder
 from pqsbw.wallet import GAP, RESTORE_GAP, Unpaid, Wallet, WalletError, coin_id, fingerprint, plan_id
 from qsb2 import p2wsh_tags, solver
@@ -146,6 +146,21 @@ class Unsure:
     def unspent(self, txid, vout):
         got = self.node.unspent(txid, vout)
         return dict(got, **self.change) if got and txid == self.txid else got
+
+    def __getattr__(self, name):
+        return getattr(self.node, name)
+
+
+class Down:
+    """A chain source that does not answer about any coin."""
+    def __init__(self, node):
+        self.node = node
+
+    def unspent(self, txid, vout):
+        raise Unreachable('down')
+
+    def history(self, spks, start=0):
+        raise Unreachable('down')
 
     def __getattr__(self, name):
         return getattr(self.node, name)
@@ -757,6 +772,13 @@ def main():
             for change in ({'confirmed': False}, {'value': c2['value'] + 1}, {'script': '00' * 34}):
                 refused(lambda: opened(ph, Failover(node, Unsure(node, c2['txid'], change)), like=wh).spend(2, [(to, 10_000)], 2),
                         'does not show the coin of vault 2 confirmed and unspent')
+            # a server that is down says nothing either way: the others decide, as long as one answers; what a
+            # server says still stops it, whoever else is down
+            for src in (Failover(node, Down(node)), Failover(Down(node), node, Down(node))):
+                opened(ph, src, like=wh)._second_opinion(2, c2)
+            refused(lambda: opened(ph, Failover(Down(node), Down(node)), like=wh)._second_opinion(2, c2), 'no chain server answers')
+            refused(lambda: opened(ph, Failover(Down(node), Unsure(node, c2['txid'], {'confirmed': False})), like=wh)._second_opinion(2, c2),
+                    'does not show the coin of vault 2 confirmed and unspent')
             for liar in (Hider(node, c2['txid']), Forger(node, wh.spk(2), made)):    # no coin there, or spent
                 refused(lambda: opened(ph, Failover(node, liar), like=wh).spend(2, [(to, 10_000)], 2),
                         'does not show the coin of vault 2 as the only one, unspent')

@@ -105,16 +105,16 @@ s'obre després de marcar una casella que ho diu. Les mateixes 12 paraules donen
 Cada xarxa llegeix la cadena d'una font, que es tria a Preferències, a la pàgina (o a la configuració):
 
 - **Un servidor Esplora**, el de per defecte a signet i mainnet. El de Blockstream
-  (`https://blockstream.info/signet/api` a signet), i el de mempool.space quan aquell no respon (vegeu
+  (`https://blockstream.info/signet/api` a signet), i després els de mempool.space i mempool.emzy.de quan aquell no respon (vegeu
   [Mainnet](#mainnet)). O qualsevol altre servidor Esplora, també un de propi
   (un mempool o un esplora instal·lat per tu). No cal descarregar res, però el servidor veu les adreces dels teus
   vaults i la teva IP, i et refies del que diu que hi ha a la cadena. No et pot moure les monedes: la cartera signa a
   la teva màquina. Tampoc no pot fer que un vault gasti la seva única signatura en una moneda que no hi és: abans de
-  signar, més d'un servidor ha de mostrar la moneda confirmada, sense gastar i com l'única que ha cobrat el vault. Amb
-  la font per defecte són els seus dos servidors; amb un servidor triat per tu, també es pregunta pels servidors per
+  signar, tots els servidors que responen han de mostrar la moneda confirmada, sense gastar i com l'única que ha cobrat el
+  vault (un que està caigut es deixa de banda, mentre en respongui algun). Amb
+  la font per defecte són els seus tres servidors; amb un servidor triat per tu, també es pregunta pels servidors per
   defecte de la xarxa, tret que a Preferències el marquis com a teu. Una despesa antiga només s'accepta si la seva
-  signatura passa l'script del vault. Si un dels servidors no respon, no es pot signar fins que torni, o fins que
-  llegeixis la cadena del teu node.
+  signatura passa l'script del vault.
 - **El teu node Bitcoin Core**, amb `blockfilterindex=1` (pot ser podat): ningú no veu res. Regtest només té aquesta
   opció, perquè la seva cadena només existeix a la teva màquina.
 

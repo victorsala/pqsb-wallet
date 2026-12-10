@@ -15,7 +15,7 @@ import struct
 import time
 
 from . import bip39, derive
-from .chain import ChainError, sources, witnesses
+from .chain import ChainError, Unreachable, sources, witnesses
 from .core.errors import WalletError
 from .core.store import MemoryStore
 
@@ -665,16 +665,24 @@ class Wallet:
         that coin unspent, the mempool counted, confirmed, with its amount and script, and no other coin ever paid to
         the vault: one server that lies, lags behind, invents a coin or hides a second payment is not enough to burn
         it. alone False: the coin was picked among several of the vault, with a yes to leaving the others; then every
-        server must show it, and none of the vault's coins spent."""
-        spk, mine = self.spk(i), sources(self.node)
-        for src in witnesses(self.node, self.network):
+        server must show it, and none of the vault's coins spent. A server that is down says nothing either way: it
+        is left out, as long as one answers. Only what the servers say stops a signing, not their silence."""
+        spk, mine, answered = self.spk(i), sources(self.node), 0
+        asked = witnesses(self.node, self.network)
+        for src in asked:
             more = '' if src in mine else '. If the server you chose is your own, mark it so in Preferences'
             try:
                 got = src.unspent(coin['txid'], coin['vout'])
                 seen = src.history([spk], self.birth)[spk]
+            except Unreachable as e:
+                if src is asked[-1] and not answered:
+                    raise WalletError(f'no chain server answers to confirm the coin of vault {i} ({e}): nothing was '
+                                      'signed. Try again in a while') from None
+                continue
             except ChainError as e:
                 raise WalletError(f'{src.describe()} could not confirm the coin of vault {i} ({e}): nothing was signed. '
                                   f'Try again in a while{more}') from None
+            answered += 1
             if not got or not got['confirmed'] or (got['value'], got['script']) != (coin['value'], spk.hex()):
                 raise WalletError(f"{src.describe()} does not show the coin of vault {i} confirmed and unspent, with "
                                   f"{coin['value']:,} sats: nothing was signed{more}")

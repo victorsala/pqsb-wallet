@@ -8,7 +8,7 @@ import sys
 
 from .config import pqsb_app
 
-VERSION = '0.12.10'
+VERSION = '0.12.11'
 PQSB_COMMIT = '3580b122962cca4089b92ae11cbd0ab1791682c5'    # the commit of Espresso's PQSB that qsb2.sha256 is of
 PQSB_APP = pqsb_app()
 if PQSB_APP not in sys.path:

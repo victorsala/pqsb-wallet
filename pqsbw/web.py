@@ -686,7 +686,7 @@ class Handler(BaseHTTPRequestHandler):
         def field(name, label, kind_='text', value=''):
             return (f'<label class="f">{e(label)}</label><input type="{kind_}" name="{name}_{n}" value="{e(value)}" '
                     f'autocomplete="off" spellcheck="false">')
-        public = [u for u in (DEFAULT_ESPLORA.get(n), BACKUP_ESPLORA.get(n)) if u]
+        public = [u for u in (DEFAULT_ESPLORA.get(n), *BACKUP_ESPLORA.get(n, ())) if u]
         url = pick.get('esplora') or ''
         which = pick.get('esplora_pick') or (url if url in public else 'other' if url else (public[:1] or ['other'])[0])
         another = ('<div class="card">' + field('esplora', t('Esplora server'), 'url', '' if which in public else url)
@@ -720,7 +720,7 @@ class Handler(BaseHTTPRequestHandler):
         url = re.compile(r'https?://[^\s<>"]+')
         plain = t('Over plain http:// only a server on this machine, on your own network or on Tor (.onion) is read: anyone in between could change what it says. Use https://.')
         if kind == 'esplora':
-            public = [u for u in (DEFAULT_ESPLORA.get(n), BACKUP_ESPLORA.get(n)) if u]
+            public = [u for u in (DEFAULT_ESPLORA.get(n), *BACKUP_ESPLORA.get(n, ())) if u]
             if f.get(f'esplora_pick_{n}') in public:            # one of the network's public servers, ticked: never one's own
                 own = {'chain': 'esplora', 'esplora': f[f'esplora_pick_{n}'], 'esplora_mine': False}
             else:                                               # another one, typed

@@ -43,8 +43,9 @@ CHAINS = ('esplora', 'bitcoind')
 DEFAULT_CHAIN = {'regtest': 'bitcoind', 'signet': 'esplora', 'mainnet': 'esplora'}   # regtest is of this machine only
 # Blockstream's first, as Felt does: mempool.space turns away a wallet that asks about many addresses at once
 DEFAULT_ESPLORA = {'signet': 'https://blockstream.info/signet/api', 'mainnet': 'https://blockstream.info/api'}
-BACKUP_ESPLORA = {'signet': 'https://mempool.space/signet/api',     # asked when the default does not answer
-                  'mainnet': 'https://mempool.space/api'}
+BACKUP_ESPLORA = {    # asked, in this order, when the default does not answer; and all of them before signing
+    'signet': ('https://mempool.space/signet/api', 'https://mempool.emzy.de/signet/api'),
+    'mainnet': ('https://mempool.space/api', 'https://mempool.emzy.de/api')}
 
 
 def qsb2_network(network):

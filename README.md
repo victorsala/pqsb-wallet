@@ -95,12 +95,12 @@ so. The same 12 words give other vaults on each network.
 Each network reads the chain from one source, picked in Preferences on the page (or in the configuration):
 
 - **An Esplora server**, the default on signet and mainnet. Blockstream's (`https://blockstream.info/signet/api` on
-  signet), and mempool.space's when that one does not answer (see [Mainnet](#mainnet)). Or any other Esplora server, one you run
+  signet), then mempool.space's and mempool.emzy.de's when that one does not answer (see [Mainnet](#mainnet)). Or any other Esplora server, one you run
   yourself included (a self-hosted mempool or esplora). Nothing to download, but the server sees the addresses of your
   vaults and your IP address, and you trust it for what it says is on the chain. It cannot move your coins: the wallet
   signs on your machine. Nor can it make a vault spend its one signature on a coin that is not there: before signing,
-  more than one server must show the coin confirmed, unspent and the only one paid to the vault. With the default
-  source those are its two servers; with a server you chose, the network's default servers are asked about the coin
+  every server that answers must show the coin confirmed, unspent and the only one paid to the vault (one that is
+  down is left out, as long as one answers). With the default source those are its three servers; with a server you chose, the network's default servers are asked about the coin
   too, unless you mark the server as your own in Preferences. A past spend is taken in only if its signature passes
   the vault's script.
 - **Your own Bitcoin Core node**, with `blockfilterindex=1` (it can be pruned): nobody sees anything. Regtest has only
