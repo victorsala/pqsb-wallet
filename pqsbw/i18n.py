@@ -149,6 +149,10 @@ CA = {
     'it holds a payment its one spend does not take: this wallet cannot spend it':
         'hi ha un pagament que la seva única despesa no agafa: aquesta cartera no el pot gastar',
     # Sign clicked again while it signs
+    'Opening your wallet…': 'Obrint la teva cartera…',
+    'Opening': 'Obrint',
+    'Your wallet is being read from the chain: nothing of it was kept here. It takes some ten seconds. This page moves on by itself when it is done.':
+        'La teva cartera s’està llegint de la cadena: aquí no se n’havia guardat res. Triga uns deu segons. Aquesta pàgina passa sola quan ha acabat.',
     'Signing vault {i}…': 'Signant el vault {i}…',
     'Signing': 'Signant',
     'Your spend is being signed: once is enough. It takes a few seconds, sometimes a minute. This page moves on by itself when it is done.':

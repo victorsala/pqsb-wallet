@@ -175,7 +175,7 @@ def main():
         assert 'Write down too the block' not in body and br(nw).pending[4] == 0 and 'Fingerprint of this wallet' in body, body
         assert nw.post('/new/other', {})[:2] == (303, '/new') and nw.get('/')[0] == 200 and not site.browsers
         code, where, _ = nw.post('/open', {'words': bip39.new_phrase(), 'block': str(real.tip())})
-        assert (code, where) == (303, '/') and W(cl=nw).birth == 0, (code, where)
+        assert (code, where) == (303, '/opening') and W(cl=nw).birth == 0, (code, where)
         assert nw.post('/close', {})[:2] == (303, '/?done=closed')
         assert nw.get('/')[0] == 200 and not site.browsers
         app.node = real
@@ -205,7 +205,7 @@ def main():
         code, _, body = c.post('/new', typed(phrase, which, wrong=True))
         assert code == 200 and 'not the right one' in body and W() is None, body
         code, where, _ = c.post('/new', typed(phrase, which))
-        assert (code, where) == (303, '/?done=new'), (code, where)
+        assert (code, where) == (303, '/opening?done=new'), (code, where)
         assert W() and W().check_words(dict(enumerate(phrase.split()))) and W().birth == birth
         assert br().pending is None                                    # the wallet has them now
         assert os.listdir(d) == [] and sorted(os.listdir(tmp)) == ['regtest']    # nothing on the disk
@@ -246,7 +246,7 @@ def main():
         assert code == 200 and 'first block' in body and W(cl=other) is None, body
         p2 = bip39.new_phrase()
         code, where, _ = other.post('/open', {'words': p2, 'block': '0'})
-        assert (code, where) == (303, '/') and not W(cl=other).check_words(dict(enumerate(phrase.split()))), (code, where)
+        assert (code, where) == (303, '/opening') and not W(cl=other).check_words(dict(enumerate(phrase.split()))), (code, where)
         assert 'Confirmed balance' in other.get('/')[2] and 'action="/close"' in other.get('/preferences')[2]
         # Close: this browser forgets everything, and its cookie is worth nothing; nothing keeps a wallet no
         # browser has (App.wallets holds it weakly)
@@ -260,7 +260,7 @@ def main():
         assert 'href="/new"' in body and other.sid not in site.browsers, body
         assert freed(lambda: gone() is None), list(app.wallets)
         code, where, _ = other.post('/open', {'words': ' ' + phrase.upper().replace(' ', '\n')})    # no block: the first
-        assert (code, where) == (303, '/') and W(cl=other).birth == 0, (code, where, W(cl=other).birth)
+        assert (code, where) == (303, '/opening') and W(cl=other).birth == 0, (code, where, W(cl=other).birth)
         assert W(cl=other).check_words(dict(enumerate(phrase.split())))
         # using it keeps it open WORDS_IDLE more, for as long as it is used: there is no other limit
         br(other).wallet[2] -= web.WORDS_IDLE - 60
@@ -279,7 +279,26 @@ def main():
             sv.server_close()
         assert W(cl=other) is None and list(site.browsers) == [c.sid]
         assert c.post('/close', {})[:2] == (303, '/?done=closed')          # and this one opens it again, from its words
-        assert c.post('/open', {'words': phrase})[:2] == (303, '/') and W()
+        assert c.post('/open', {'words': phrase})[:2] == (303, '/opening') and W()
+        # the words taken, a page says at once that the wallet is being read, and goes by itself to the home page, which
+        # reads it; read already, there is nothing to wait for
+        assert W().last is None
+        code, _, body = c.get('/opening')
+        assert code == 200 and 'Opening your wallet' in body and 'content="0;url=/?fresh=1"' in body and W().last is None, body
+        assert 'Confirmed balance' in c.get('/?fresh=1')[2] and W().last and c.get('/opening')[:2] == (303, '/')
+        # a page shows what the wallet read last at once, and when that is old it asks for itself again, read from the chain:
+        # a click never waits for the chain server. Not the page where a vault is picked, which would load again under the choice
+        at = W().last['at'] = W().last['at'] - 60
+        body = c.get('/')[2]
+        assert 'Confirmed balance' in body and 'content="0;url=/?fresh=1"' in body and W().last['at'] == at, body
+        body = c.get('/vaults?show=all')[2]
+        assert 'content="0;url=/vaults?show=all&amp;fresh=1"' in body and W().last['at'] == at, body
+        body = c.get('/?fresh=1')[2]
+        assert 'Confirmed balance' in body and 'http-equiv="refresh"' not in body and W().last['at'] > at, body
+        assert 'http-equiv="refresh"' not in c.get('/')[2]
+        W().last['at'] -= 60
+        at = W().last['at']
+        assert 'http-equiv="refresh"' not in c.get('/send')[2] and W().last['at'] > at
         print('two browsers in, any words open their wallet, Close, forgotten when unused: ok')
 
         # every form says the network of its page: one sent from a page of another network does nothing
@@ -375,7 +394,7 @@ def main():
             code, _, body = c.post('/open', {'words': words, 'block': '0'})
             assert code == 200 and why in body and W() is None, (why, body)
         code, where, _ = c.post('/open', {'words': '  ' + phrase.upper().replace(' ', '\n') + ' ', 'block': '0'})
-        assert (code, where) == (303, '/'), (code, where, _)
+        assert (code, where) == (303, '/opening'), (code, where, _)
         assert 'Confirmed balance' in c.get('/')[2]
         after = W().last
         assert after['total'] == before['total'], (after['total'], before['total'])
@@ -473,7 +492,7 @@ def main():
         assert (code, where) == (303, '/?done=dropped') and W() is None, (code, where)
         body = c.get('/?done=dropped')[2]
         assert f'Words typed wrong {web.MISSES} times in a row' in body and 'href="/open"' in body, body
-        assert c.post('/open', {'words': phrase})[:2] == (303, '/') and not br().misses and W().record(i) is None
+        assert c.post('/open', {'words': phrase})[:2] == (303, '/opening') and not br().misses and W().record(i) is None
         body = c.post(f'/send/{i}', {'n': '1', 'unit': 'sats', 'to0': to, 'amt0': '1000', 'rate': '2', 'action': 'check'})[2]
         sign = re.search(rf'action="/send/{i}/sign">(.*?)</form>', body).group(1)
         form = {k: html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)">', sign)}
@@ -791,7 +810,7 @@ def main():
         assert 'Open a wallet' in body and '>signet</a>' in body and 'Wallet closed' in body, body
         code, _, body = c.post('/receive/new', {'page_net': 'regtest'})     # a regtest page's form, once signet is picked
         assert code == 400 and 'That page was of regtest, and the wallet is now on signet' in body, body
-        assert c.post('/open', {'words': phrase})[:2] == (303, '/') and W('signet').network == 'signet'
+        assert c.post('/open', {'words': phrase})[:2] == (303, '/opening') and W('signet').network == 'signet'
         c.extra = '; pqsbw_net=nowhere'          # whatever the cookie says, the page is of the wallet open
         body = c.get('/')[2]
         assert 'Confirmed balance' in body and '>signet</a>' in body, body
@@ -824,7 +843,7 @@ def main():
         code, _, body = c.post('/new', typed(mp, mw))
         assert code == 200 and 'Tick the box first' in body and W('mainnet') is None, body
         code, where, _ = c.post('/new', dict(typed(mp, mw), risk='yes'))
-        assert (code, where) == (303, '/?done=new') and W('mainnet').network == 'mainnet', (code, where)
+        assert (code, where) == (303, '/opening?done=new') and W('mainnet').network == 'mainnet', (code, where)
         assert W('mainnet').address(0).startswith('bc1q') and len(W('mainnet').address(0)) == 62, W('mainnet').address(0)
         W('mainnet').fee_rate = lambda: 3.0                # what a spend costs at today's rate, on receive
         assert c.post('/receive/new', {})[0] == 303
@@ -860,7 +879,7 @@ def main():
         assert nb.post('/close', {})[:2] == (303, '/') and nb.post('/logout', {})[:2] == (303, '/')
         assert nb.go('GET', '/style.css', cookie=False)[0] == 200 and not site.browsers
         # a cookie begins with a wallet and ends with it: it then opens nothing, in this browser or another
-        assert c.post('/open', {'words': phrase})[:2] == (303, '/') and W() is not None
+        assert c.post('/open', {'words': phrase})[:2] == (303, '/opening') and W() is not None
         first = c.sid
         assert first in site.browsers and f'{site.cookie()}={first}; HttpOnly; SameSite=Strict' in c.born, c.born
         nb.sid = first[:-1]                                 # not its id, and no crash
@@ -869,7 +888,7 @@ def main():
         assert first not in site.browsers
         nb.sid = first
         assert 'Open a wallet' in nb.get('/')[2] and nb.get('/vaults')[:2] == (303, '/')
-        assert c.post('/open', {'words': phrase})[:2] == (303, '/') and c.sid != first and list(site.browsers) == [c.sid]
+        assert c.post('/open', {'words': phrase})[:2] == (303, '/opening') and c.sid != first and list(site.browsers) == [c.sid]
         # a name of its own: another host is refused
         c.host = f'127.0.0.1:{site.port}'
         assert c.get('/')[0] == 421 and c.post('/close', {})[0] == 421
@@ -903,7 +922,7 @@ def main():
         try:
             co = Client(so)
             assert 'Open a wallet' in co.get('/')[2]
-            assert co.post('/open', {'words': bip39.new_phrase()})[:2] == (303, '/')
+            assert co.post('/open', {'words': bip39.new_phrase()})[:2] == (303, '/opening')
             assert 'Confirmed balance' in co.get('/')[2] and so.browsers[co.sid].wallet[1].issued == 0
             assert all(open(os.path.join(od, n)).read() == text for n, text in olds.items())
             assert sorted(os.listdir(od)) == ['state.json', 'vaults', 'wallet.json']

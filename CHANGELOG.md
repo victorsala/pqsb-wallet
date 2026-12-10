@@ -1,5 +1,16 @@
 # Changes
 
+## 0.12.13
+
+- A click answers at once. A page shows what the wallet read last and, when that is older than 30 seconds, loads
+  itself again read from the chain: before, any click after 30 seconds waited for a whole reading (some three
+  seconds from a public server), Close too. Close no longer reads the chain at all.
+- After the 12 words, a page says at once that the wallet is being read from the chain (some ten seconds the first
+  time) and moves on by itself. The Open and "Read the chain again" buttons dim once clicked.
+- The page that asks for the words no longer asks a public server anything before it shows.
+- Fixed: since 0.12.7 a mouse click on the two sign buttons could be lost, because the button stopped taking
+  clicks the moment it was pressed. A button clicked now only dims.
+
 ## 0.12.12
 
 - The README's Docker section is now five numbered steps, a table for the day to day and a list of what to do

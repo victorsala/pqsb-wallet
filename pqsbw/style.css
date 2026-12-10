@@ -30,7 +30,7 @@ padding:1.1rem 1.3rem;border-radius:var(--r);text-decoration:none;border:1px sol
 .big a.main .sub{color:#d4e6dc}.big a.main:hover{background:#174a39}
 .foot{display:flex;align-items:center;gap:1rem;margin-top:1.4rem;color:var(--mut);font-size:.85rem}
 .foot form{margin-left:auto;display:flex;gap:.5rem}
-.btn.once:focus:not(:focus-visible){pointer-events:none;opacity:.55}
+.btn.once:focus:not(:focus-visible){opacity:.55}
 header .fp{margin-left:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem;color:var(--mut);
 padding:.15rem .55rem;border:1px solid var(--line);border-radius:99px;background:var(--card);cursor:help}
 header .fp+.net{margin-left:0}

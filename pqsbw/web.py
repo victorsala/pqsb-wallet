@@ -372,9 +372,16 @@ class Handler(BaseHTTPRequestHandler):
         return [('Set-Cookie', f'{self.site.cookie()}={sid}; HttpOnly; SameSite=Strict; Path=/')] if sid else []
 
     def _scan(self, force=False):
+        """What the wallet read last, read again when it is older than 30 seconds. A page asked with GET does not
+        wait for that reading: it shows what it has at once and asks for itself again with ?fresh=1 (_html), which
+        reads the chain and shows what is new. So a click answers at once, whatever the chain server takes."""
         last = self.w.last
-        if force or not last or time.time() - last['at'] > 30:
+        if force or not last:
             return self.w.scan()
+        if time.time() - last['at'] > 30:
+            if not getattr(self, 'lazy', False):
+                return self.w.scan()
+            self.stale = True
         return last
 
     def _open(self):
@@ -417,6 +424,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _html(self, code, title, inner, head=''):
+        if getattr(self, 'stale', False):   # shown from memory: the same page again, read from the chain
+            sep = '&' if '?' in self.path else '?'
+            head += f'<meta http-equiv="refresh" content="0;url={e(self.path + sep)}fresh=1">'
         self._send(code, f'<!doctype html><html lang="{lang()}"><head><meta charset="utf-8"><title>{e(title)}</title>{head}'
                          f'<meta name="viewport" content="width=device-width,initial-scale=1">'
                          f'<link rel="stylesheet" href="/style.css"></head><body><div class="wrap">{inner}</div></body></html>')
@@ -469,9 +479,12 @@ class Handler(BaseHTTPRequestHandler):
         self._pick()
         self._browser()
         self._open()
+        self.lazy, self.stale = 'fresh' not in q, False
         try:
             with self.app.lock:
                 p = u.path.rstrip('/') or '/'
+                if p == '/opening' and self.w is not None:
+                    return self.page_opening(q.get('done'))
                 if p == '/preferences':
                     return self.page_prefs(q.get('done'))
                 if self.w is None:              # no wallet open in this browser: make one, or open one with its words
@@ -878,7 +891,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._typed_ok(f, phrase, which):
             return self.page_new(True, t('A word is not the right one. Look at them again.'))
         self.site.keep(self.browser, a.network, a.open(phrase, birth))       # the new words go: the wallet holds them
-        self._redirect('/?done=new')
+        self._redirect('/opening?done=new')
 
     def _syncing(self):
         sync = self.app.syncing()
@@ -889,7 +902,8 @@ class Handler(BaseHTTPRequestHandler):
         """The vaults with a spend signed and not confirmed, as (index, sent or not): closing forgets them. With the
         chain out of reach, those signed since the wallet opened."""
         try:
-            return [(v['index'], not v['unsent']) for v in self._scan()['vaults'] if v['unsent'] or v['outgoing']]
+            return [(v['index'], not v['unsent']) for v in (self.w.last or self._scan())['vaults']     # no new reading:
+                    if v['unsent'] or v['outgoing']]                                                    # Close answers at once
         except ChainError:
             return [(i, bool(r.get('broadcast'))) for i, r in sorted(self.w._records().items()) if r and not r.get('recovered')]
 
@@ -940,7 +954,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def page_open(self, error=None, words='', birth=None):
         a = self.app
-        first, tip = a.first_block(), a.node.tip()
+        first, tip = (a.first_block(), a.node.tip()) if a.from_block() else (0, 0)
         note = self._syncing()
         hint = (t('This node is pruned: it only keeps the blocks from {first} on. A wallet with money received earlier '
                   'would need an unpruned node.', first=count(first)) if first else t('From block 0 it reads everything.'))
@@ -954,7 +968,7 @@ class Handler(BaseHTTPRequestHandler):
                    f'<input type="number" name="block" value="{e(first if birth is None else birth)}" min="{e(first)}" max="{e(tip)}" step="1">'
                    f'<p class="hint">{e(hint)} {e(t("If you know the block of when you made it, put it in: reading will be faster."))}</p>'
                    if a.from_block() else '') + '</div>'
-                f'{self._risk()}<button class="btn wide">{e(t("Open"))}</button></form>')
+                f'{self._risk()}<button class="btn wide once">{e(t("Open"))}</button></form>')
         self._page(t('Open a wallet'), body)
 
     def post_open(self, f):
@@ -965,15 +979,26 @@ class Handler(BaseHTTPRequestHandler):
             phrase = bip39.check(words)
         except ValueError as x:
             return self.page_open(error=bip39_error(x), words=words, birth=birth)
-        first, tip = a.first_block(), a.node.tip()
         if not a.from_block():              # a server that sends an address's whole history: no block to read from
-            birth = ''
+            birth, first, tip = '', 0, 0    # and nothing to ask it yet
+        else:
+            first, tip = a.first_block(), a.node.tip()
         birth = birth or str(first)
         if not birth.isdigit() or not first <= int(birth) <= tip:
             return self.page_open(error=t('the first block must be a number between {a} and {b}', a=count(first),
                                           b=count(tip)), words=words, birth=birth)
         self.site.keep(self.browser, a.network, a.open(phrase, int(birth)))
-        self._redirect('/')
+        self._redirect('/opening')
+
+    def page_opening(self, done=None):
+        """Shown at once after the words are taken, while the home page reads the wallet from the chain for the first
+        time (some ten seconds from a public server): it goes there by itself."""
+        if self.w.last:                     # read already: nothing to wait for
+            return self._redirect('/' + (f'?done={urllib.parse.quote(done)}' if done else ''))
+        to = '/?fresh=1' + (f'&done={urllib.parse.quote(done)}' if done else '')
+        body = (f'<h1>{e(t("Opening your wallet…"))}</h1>'
+                f'<p class="note ok">{e(t("Your wallet is being read from the chain: nothing of it was kept here. It takes some ten seconds. This page moves on by itself when it is done."))}</p>')
+        self._page(t('Opening'), body, back=False, head=f'<meta http-equiv="refresh" content="0;url={e(to)}">')
 
     # ------------------------------------------------------------ home
     def page_home(self, done=None):
@@ -1015,7 +1040,7 @@ class Handler(BaseHTTPRequestHandler):
                 f'<a href="/history"><span class="ico">≡</span><span class="lbl">{e(t("History"))}</span>'
                 f'<span class="sub">{e(plural(len(s["history"]), "{n} movement", "{n} movements"))}</span></a></div>'
                 f'<div class="foot"><span>{e(t("Block {h}, read at {time}", h=count(s["tip"]), time=read_at))}</span>'
-                f'<form method="post" action="/rescan">{self._csrf()}<button class="btn sec small">{e(t("Read the chain again"))}</button>'
+                f'<form method="post" action="/rescan">{self._csrf()}<button class="btn sec small once">{e(t("Read the chain again"))}</button>'
                 f'<button class="btn sec small" formaction="/close">{e(t("Close"))}</button></form></div>')
         self._page(t('PQSB wallet'), body, back=False)
 
@@ -1053,6 +1078,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------ send
     def page_send_pick(self):
+        self.lazy = False             # a choice is made on this page: it does not load itself again under it
         s = self._scan()
         ready = sorted((v for v in s['vaults'] if v['spendable']), key=lambda v: -v['spendable'])
         other = [v for v in s['vaults'] if v['balance'] and not v['spendable']]
