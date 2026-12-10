@@ -216,6 +216,7 @@ class App:
             w.node, w.last = node, None
 
 
+READING = '<div class="reading" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>'     # blocks lit one after another while a page waits (style.css)
 NET_ORDER = ('regtest', 'signet', 'mainnet')      # as Preferences lists them: from play to real
 WORDS_IDLE = 30 * 60                    # seconds an open wallet keeps its words unused
 MISSES = 5                              # three words typed wrong this many times in a row: the wallet closes
@@ -378,7 +379,7 @@ class Handler(BaseHTTPRequestHandler):
         last = self.w.last
         if force or not last:
             return self.w.scan()
-        if time.time() - last['at'] > 30:
+        if time.time() - last['at'] > 30 or last.get('behind'):     # behind: an address was given since
             if not getattr(self, 'lazy', False):
                 return self.w.scan()
             self.stale = True
@@ -500,7 +501,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p == '/':
                     return self.page_home(q.get('done'))
                 if p == '/receive':
-                    return self.page_receive()
+                    return self.page_receive(v=int(q['v']) if q.get('v', '').isdigit() else None, new='new' in q)
                 if p == '/send':
                     if q.get('v', '').isdigit():
                         return self.page_send_form(int(q['v']), [('', '')], '')
@@ -575,10 +576,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._redirect('/')
                 if p == ['receive', 'new']:
                     try:
-                        w.receive(new=True)
+                        i, _ = w.receive(new=True)
                     except Unpaid as x:
                         return self.page_receive(unpaid=x.n)
-                    return self._redirect('/receive')
+                    if w.last:
+                        w.last['behind'] = True     # the lists show the new vault the next time they are asked
+                    return self._redirect(f'/receive?v={i}&new=1')      # the page of the address just made
                 if len(p) >= 2 and p[0] == 'send' and p[1].isdigit():
                     i = int(p[1])
                     if len(p) == 3 and p[2] == 'sign':          # only the plan the summary showed (its plan_id),
@@ -910,7 +913,7 @@ class Handler(BaseHTTPRequestHandler):
     def page_signing(self, i):
         """Sign was clicked again while vault i is being signed: nothing is signed twice. This page goes by itself to
         the vault's, which answers once the signing (and the sending) is over, and says how it ended."""
-        body = (f'<h1>{e(t("Signing vault {i}…", i=i))}</h1>'
+        body = (f'<h1>{e(t("Signing vault {i}…", i=i))}</h1>{READING}'
                 f'<p class="note ok">{e(t("Your spend is being signed: once is enough. It takes a few seconds, sometimes a minute. This page moves on by itself when it is done."))}</p>'
                 f'<a class="btn sec wide" href="/vault/{i}?done=wait">{e(t("See how it went"))}</a>')
         self._page(t('Signing'), body, back=False, head=f'<meta http-equiv="refresh" content="1;url=/vault/{i}?done=wait">')
@@ -996,7 +999,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.w.last:                     # read already: nothing to wait for
             return self._redirect('/' + (f'?done={urllib.parse.quote(done)}' if done else ''))
         to = '/?fresh=1' + (f'&done={urllib.parse.quote(done)}' if done else '')
-        body = (f'<h1>{e(t("Opening your wallet…"))}</h1>'
+        body = (f'<h1>{e(t("Opening your wallet…"))}</h1>{READING}'
                 f'<p class="note ok">{e(t("Your wallet is being read from the chain: nothing of it was kept here. It takes some ten seconds. This page moves on by itself when it is done."))}</p>')
         self._page(t('Opening'), body, back=False, head=f'<meta http-equiv="refresh" content="0;url={e(to)}">')
 
@@ -1045,11 +1048,18 @@ class Handler(BaseHTTPRequestHandler):
         self._page(t('PQSB wallet'), body, back=False)
 
     # ------------------------------------------------------------ receive
-    def page_receive(self, unpaid=None):
+    def page_receive(self, unpaid=None, v=None, new=False):
         """unpaid: New address was refused, as that many addresses given last are not paid yet. A GET only shows: an
-        address given and still free, or a button to give one (a browser that loads links ahead must hand out none)."""
+        address given and still free, or a button to give one (a browser that loads links ahead must hand out none).
+        v: the vault to show, if it is ready to receive still (given, empty, nothing on the way, never signed); else
+        the first that is. new: it was made just now."""
         w = self.w
-        got = w.receive(peek=True)
+        got = None
+        if v is not None and v < w.issued and w.vault(v)['status'] == 'waiting':
+            got = v, w.address(v)
+        else:
+            new = False
+        got = got or w.receive(peek=True)
         if got is None and unpaid:          # no new one, and those given and empty are kept for spends not sent
             body = (f'<h1>{e(t("Receive"))}</h1><p class="note">{e(t("There is no new address yet: the last {n} given have not been paid, and the empty ones are kept for spends signed and not sent (their change, or a payment to them). Send those spends, or wait until one of the addresses is paid.", n=unpaid))}</p>')
             return self._page(t('Receive'), body)
@@ -1057,14 +1067,17 @@ class Handler(BaseHTTPRequestHandler):
             text = (t('No address given yet. Ask for one.') if not w.issued else
                     t('Every address given so far has been paid or used. Ask for a new one.'))
             body = (f'<h1>{e(t("Receive"))}</h1><p class="mut">{e(text)}</p>'
-                    f'<form method="post" action="/receive/new">{self._csrf()}<button class="btn wide">{e(t("New address"))}</button></form>')
+                    f'<form method="post" action="/receive/new">{self._csrf()}<button class="btn wide once">{e(t("New address"))}</button></form>')
             return self._page(t('Receive'), body)
         i, addr = got
         qr = f'<div class="qr">{qr_svg(addr)}</div>' if qrcode else ''
         cost = w.spend_cost(i) if w.network not in TEST_NETWORKS else None    # what a spend takes, in real money
         cost = (f'<p class="note">{e(t("Spending this vault will cost about {fee} at today’s {rate} sat/vB ({vb} vB): receive well above that, or the fee takes most of it.", fee=amount(cost[2]), rate=num(round(cost[1], 1)), vb=count(cost[0])))}</p>'
                 if cost else '')
-        body = (f'<h1>{e(t("Receive"))}</h1><p class="mut">'
+        others = [o['index'] for o in (w.last or {}).get('vaults', []) if o['status'] == 'waiting' and o['index'] != i]
+        body = (f'<h1>{e(t("Receive"))}</h1>'
+                + (f'<p class="note ok">{e(t("New address made: vault {i}. Copy it below.", i=i))}</p>' if new else '')
+                + '<p class="mut">'
                 + t('Pay to this address from your wallet. It is <a href="/vault/{i}">vault {i}</a>: empty, with nothing on '
                     'the way and never signed.', i=i) + f'</p>{qr}'
                 f'<p class="addr">{e(grouped(addr))}</p>'
@@ -1073,7 +1086,10 @@ class Handler(BaseHTTPRequestHandler):
         if unpaid:
             body += (f'<p class="note">{e(t("There is no new address yet: the last {n} given have not been paid. A wallet restored from its words looks only {gap} vaults past the last one used, and it would not find a payment further on. Give this one, or wait until one of them is paid.", n=unpaid, gap=GAP))}</p>')
         else:
-            body += f'<form method="post" action="/receive/new">{self._csrf()}<button class="btn sec">{e(t("New address"))}</button></form>'
+            body += f'<form method="post" action="/receive/new">{self._csrf()}<button class="btn sec once">{e(t("New address"))}</button></form>'
+        if others:                          # the other addresses given and still free, as the wallet read them last
+            body += ('<p class="mut">' + e(t('Other addresses ready to receive:')) + ' '
+                     + ', '.join(f'<a href="/receive?v={o}">vault {o}</a>' for o in others) + '</p>')
         self._page(t('Receive'), body)
 
     # ------------------------------------------------------------ send
@@ -1270,17 +1286,19 @@ class Handler(BaseHTTPRequestHandler):
     def page_vaults(self, show, done=None):
         s = self._scan()
         vs = s['vaults']
-        show = show if show in ('balance', 'all') else 'balance'
-        pick = vs if show == 'all' else [v for v in vs if v['balance'] or v['status'] in ('signed', 'outgoing') + WARN]
+        show = show if show in ('balance', 'ready', 'all') else 'balance'
+        pick = (vs if show == 'all' else [v for v in vs if v['status'] == 'waiting'] if show == 'ready' else
+                [v for v in vs if v['balance'] or v['status'] in ('signed', 'outgoing') + WARN])
         tabs = ''.join(f'<a href="/vaults?show={k}" class="{"on" if k == show else ""}">{e(t(n))}</a>'
-                       for k, n in (('balance', 'With a balance'), ('all', 'All')))
+                       for k, n in (('balance', 'With a balance'), ('ready', 'Ready to receive'), ('all', 'All')))
         def row(v):
             # Only a vault ready to receive shows its whole address: it is the one to give. A spent one is struck out,
             # as it must never be paid again.
             icon, tone = STATUS_ICON.get(v['status'], ('free', 'dead'))
             a = v['address']
             shown = e(a) if v['status'] == 'waiting' else f'<span class="sh" title="{e(a)}">{e(short_addr(a))}</span>'
-            return (f'<a class="item v-{e(v["status"])}" href="/vault/{v["index"]}">'
+            where = f'/receive?v={v["index"]}' if v['status'] == 'waiting' else f'/vault/{v["index"]}'    # its QR
+            return (f'<a class="item v-{e(v["status"])}" href="{where}">'
                     f'<span class="ic {tone}">{_SVG.format(ICON[icon])}</span>'
                     f'<span class="t">Vault {v["index"]}{status(v["status"])}</span>'
                     f'<span class="amt r{"" if v["balance"] else " zero"}">{amount_n(v["balance"]) if v["balance"] else "0"} <span class="u">{e(unit())}</span></span>'
@@ -1289,7 +1307,7 @@ class Handler(BaseHTTPRequestHandler):
         given = plural(len(vs), '{n} vault given', '{n} vaults given')
         body = (f'<h1>Vaults</h1><p class="mut">{e(t("{given}, {n} with a balance, {x} among them all.", given=given, n=s["total"]["with_balance"], x=amount(s["total"]["balance"])))}</p>'
                 f'<div class="tabs">{tabs}</div>'
-                f'<div class="list">{items or self._empty(t("No vault with a balance"))}</div>'
+                f'<div class="list">{items or self._empty(t("No vault ready to receive: ask for an address in Receive") if show == "ready" else t("No vault with a balance"))}</div>'
                 f'<p class="foot-note">{e(t("A vault is used once. Give out only the addresses of vaults ready to receive: a spent vault never receives or pays again."))}</p>'
                 f'<h2>{e(t("Missing coins?"))}</h2>'
                 f'<p class="mut">{e(t("The wallet looks {gap} vaults past the last one used ({deep} after an import). A payment to an address given further on, by an older version that gave more in a row, shows up if it looks further.", gap=GAP, deep=RESTORE_GAP))}</p>'
@@ -1333,6 +1351,8 @@ class Handler(BaseHTTPRequestHandler):
                  if why is not None else '') +
                 f'<p class="mut">{e(status_why(v["status"]))}</p><p class="mono">{e(v["address"])}</p>'
                 f'<h2>{e(t("Movements"))}</h2><div class="list">{moves}</div>')
+        if v['status'] == 'waiting':
+            body += f'<a class="btn wide" href="/receive?v={i}">{e(t("Show its QR code to receive"))}</a>'
         if v.get('spendable'):
             body += f'<a class="btn wide" href="/send?v={i}">{e(t("Send from this vault") if v["status"] == "protected" else t("Send one of its payments"))}</a>'
         r = v['record']

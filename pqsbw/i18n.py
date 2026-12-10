@@ -149,6 +149,10 @@ CA = {
     'it holds a payment its one spend does not take: this wallet cannot spend it':
         'hi ha un pagament que la seva única despesa no agafa: aquesta cartera no el pot gastar',
     # Sign clicked again while it signs
+    'New address made: vault {i}. Copy it below.': 'Adreça nova feta: vault {i}. Copia-la a sota.',
+    'Other addresses ready to receive:': 'Altres adreces a punt per rebre:',
+    'No vault ready to receive: ask for an address in Receive': 'Cap vault a punt per rebre: demana una adreça a Rebre',
+    'Show its QR code to receive': 'Mostra el seu codi QR per rebre',
     'Opening your wallet…': 'Obrint la teva cartera…',
     'Opening': 'Obrint',
     'Your wallet is being read from the chain: nothing of it was kept here. It takes some ten seconds. This page moves on by itself when it is done.':

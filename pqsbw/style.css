@@ -121,3 +121,14 @@ font-size:.8rem;user-select:all;word-break:break-all;cursor:text}.det .why{grid-
 .hero .v{font-size:2.1rem}}
 .mt1{margin-top:1rem}
 .mt2{margin-top:1.5rem}
+/* a page that waits (opening, signing): seven blocks of the chain, lit one after another */
+.reading{display:flex;align-items:center;gap:.55rem;margin:1.4rem 0 1.2rem}
+.reading i{width:1.5rem;height:1.5rem;border-radius:5px;background:var(--line);position:relative;
+animation:reading 1.75s ease-in-out infinite}
+.reading i+i::before{content:"";position:absolute;left:-.55rem;top:50%;width:.55rem;height:2px;background:var(--line)}
+.reading i:nth-child(2){animation-delay:.25s}.reading i:nth-child(3){animation-delay:.5s}
+.reading i:nth-child(4){animation-delay:.75s}.reading i:nth-child(5){animation-delay:1s}
+.reading i:nth-child(6){animation-delay:1.25s}.reading i:nth-child(7){animation-delay:1.5s}
+@keyframes reading{0%,55%,100%{background:var(--line);transform:none}20%{background:var(--acc);transform:translateY(-.3rem)}}
+@media (prefers-reduced-motion:reduce){.reading i{animation-duration:3.5s}
+@keyframes reading{0%,55%,100%{background:var(--line)}20%{background:var(--acc)}}}

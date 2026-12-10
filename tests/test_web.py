@@ -284,7 +284,7 @@ def main():
         # reads it; read already, there is nothing to wait for
         assert W().last is None
         code, _, body = c.get('/opening')
-        assert code == 200 and 'Opening your wallet' in body and 'content="0;url=/?fresh=1"' in body and W().last is None, body
+        assert code == 200 and 'Opening your wallet' in body and 'class="reading"' in body and 'content="0;url=/?fresh=1"' in body and W().last is None, body
         assert 'Confirmed balance' in c.get('/?fresh=1')[2] and W().last and c.get('/opening')[:2] == (303, '/')
         # a page shows what the wallet read last at once, and when that is old it asks for itself again, read from the chain:
         # a click never waits for the chain server. Not the page where a vault is picked, which would load again under the choice
@@ -365,11 +365,26 @@ def main():
 
         # some coins, and a spend signed but not sent: kept while the wallet is open, and the page says so
         a0 = W().address(0)
-        assert c.post('/receive/new', {})[:2] == (303, '/receive') and a0 in c.get('/receive')[2]
+        # New address goes to the page of the address just made, which says so; a vault ready to receive leads to its
+        # QR from the list and from its own page, and has a filter of its own
+        assert c.post('/receive/new', {})[:2] == (303, '/receive?v=0&new=1') and a0 in c.get('/receive')[2]
+        body = c.get('/receive?v=0&new=1')[2]
+        assert 'New address made: vault 0' in body and a0 in body and 'class="btn sec once"' in body, body
+        assert 'New address made' not in c.get('/receive?v=0')[2] and 'New address made' not in c.get('/receive?v=7&new=1')[2]
+        body = c.get('/vaults?show=ready&fresh=1')[2]
+        assert 'href="/receive?v=0"' in body and 'show=ready" class="on"' in body and 'http-equiv' not in body, body
+        assert 'href="/receive?v=0"' in c.get('/vault/0')[2]
         fund(a0, 100_000)
         a1 = W().address(1)
         assert 'Ask for a new one' in c.get('/receive')[2]         # vault 0 has its payment on the way
-        assert c.post('/receive/new', {})[0] == 303 and a1 in c.get('/receive')[2]
+        assert c.post('/receive/new', {})[:2] == (303, '/receive?v=1&new=1') and a1 in c.get('/receive')[2]
+        assert W().last['behind']               # read before the address was given: the lists read again by themselves
+        assert 'url=/vaults?show=ready&amp;fresh=1"' in c.get('/vaults?show=ready')[2]
+        body = c.get('/receive?v=0')[2]         # vault 0 is not ready to receive any more: the one that is, instead
+        assert a0 not in body and a1 in body, body
+        c.post('/rescan', {})
+        body = c.get('/vaults?show=ready')[2]
+        assert 'href="/receive?v=1"' in body and 'Vault 0<' not in body and 'href="/receive?v=0"' not in c.get('/vault/0')[2], body
         fund(a1, 30_000)
         mine()
         r = W().spend(0, [(faucet('getnewaddress'), 20_000)])
@@ -852,7 +867,8 @@ def main():
         assert 600 < size < 2000 and f'({size:,} vB)' in body and 'Spending this vault will cost about' in body, (size, body)
         del W('mainnet').fee_rate
         for k in range(GAP - 2):                # vault 0 was given above: New address up to GAP - 1 unpaid, then a note
-            assert c.post('/receive/new', {})[:2] == (303, '/receive')
+            code, where, _ = c.post('/receive/new', {})
+            assert code == 303 and where.startswith('/receive?v=') and where.endswith('&new=1'), (code, where)
         code, _, body = c.post('/receive/new', {})
         assert code == 200 and 'There is no new address yet: the last 19 given' in body, body
         assert 'action="/receive/new"' not in body and W('mainnet').issued == GAP - 1 and W('mainnet').address(0) in body, W('mainnet').issued

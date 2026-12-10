@@ -1,5 +1,13 @@
 # Changes
 
+## 0.12.14
+
+- "New address" opens the page of the address just made, and says so: before, the page stayed on the address
+  it showed and nothing seemed to happen.
+- Vaults has a third filter, "Ready to receive". A vault ready to receive leads to its QR code, from the list and
+  from its own page; Receive lists the other addresses still free.
+- The pages that wait (opening, signing) show the blocks of a chain lit one after another.
+
 ## 0.12.13
 
 - A click answers at once. A page shows what the wallet read last and, when that is older than 30 seconds, loads
