@@ -627,6 +627,8 @@ def main():
         try:
             body = c.get('/preferences')[2]
             assert 'It reads the regtest chain from Bitcoin Core' in body and 'name="chain_regtest" value="default" checked' in body, body
+            # regtest is this machine's own chain: no public Esplora server knows it, so the page does not offer one
+            assert 'name="chain_regtest" value="esplora"' not in body and 'name="chain_regtest" value="bitcoind"' in body, body
             assert 'whoever can open this page can change it' in body and not re.search(r'name="p\d', body), body
             before = W().scan()['total']
             code, _, body = chain({'chain': 'esplora', 'esplora': 'http://127.0.0.1:9'})
@@ -659,7 +661,8 @@ def main():
             assert 'name="esplora_pick_signet" value="https://mempool.space/signet/api" checked' in body, body
             assert 'name="esplora_signet" value=""' in body, body
             app.network = 'regtest'
-            assert 'esplora_pick' not in c.get('/preferences')[2]        # regtest has no public server: only the field
+            body = c.get('/preferences')[2]                              # regtest has no public server: no Esplora offered
+            assert 'esplora_pick' not in body and 'name="chain_regtest" value="esplora"' not in body, body
             app.use(Esplora('http://127.0.0.1:9', 'regtest'))           # a source that fails: the page says where to change it
             code, _, body = c.get('/')
             assert code == 400 and 'cannot reach the Esplora server' in body and 'href="/preferences#chain"' in body, (code, body)

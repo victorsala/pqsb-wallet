@@ -1,5 +1,10 @@
 # Changes
 
+## 0.12.3
+
+- Preferences no longer offers 'An Esplora server' on regtest: it is this machine's own chain, and no public server
+  knows it. Signet and mainnet are as they were.
+
 ## 0.12.2
 
 - Preferences is a chain of choices: the network; under it, how its chain is read; and only under "An Esplora

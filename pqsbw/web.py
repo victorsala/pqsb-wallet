@@ -675,7 +675,8 @@ class Handler(BaseHTTPRequestHandler):
                 + field('rpc_password', t('Bitcoin Core: password'), 'password') + '</div>')
         return (head
                 + step('chain', 'default', kind == 'default', t('The default'), default)
-                + step('chain', 'esplora', kind == 'esplora', t('An Esplora server'), t('mempool.space, Blockstream or one of your own; nothing to download'), esplora)
+                + (step('chain', 'esplora', kind == 'esplora', t('An Esplora server'), t('mempool.space, Blockstream or one of your own; nothing to download'), esplora)
+                   if public or kind == 'esplora' else '')     # not offered where no public server knows the chain (regtest)
                 + step('chain', 'bitcoind', kind == 'bitcoind', t('Your own Bitcoin Core node'), t('with -blockfilterindex=1, and a user and password (rpcauth)'), node)
                 + f'<p class="hint">{e(t("It is the server of this page, for every wallet of {net}: whoever can open this page can change it.", net=n))}</p>')
 
