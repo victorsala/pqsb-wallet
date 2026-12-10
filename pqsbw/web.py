@@ -211,6 +211,7 @@ class App:
             w.node, w.last = node, None
 
 
+NET_ORDER = ('regtest', 'signet', 'mainnet')      # as Preferences lists them: from play to real
 WORDS_IDLE = 30 * 60                    # seconds an open wallet keeps its words unused
 MISSES = 5                              # three words typed wrong this many times in a row: the wallet closes
 class Browser:
@@ -605,7 +606,8 @@ class Handler(BaseHTTPRequestHandler):
         nets = ''.join(f'<div class="step"><label class="pick"><input type="radio" name="net" value="{e(a.network)}"'
                        f'{" checked" if a is picked else ""}><span class="t">{e(a.network)}</span>'
                        f'<span class="d">{e(t(ABOUT_NET[a.network]))}</span></label>'
-                       f'<div class="sub">{self._chain_form(a, typed or {})}</div></div>' for a in self.site.apps.values())
+                       f'<div class="sub">{self._chain_form(a, typed or {})}</div></div>'
+                       for a in sorted(self.site.apps.values(), key=lambda a: NET_ORDER.index(a.network) if a.network in NET_ORDER else 9))
         only = ('' if len(self.site.apps) > 1 else
                 f'<p class="hint">{e(t("This server offers only {net}: PQSBW_NETWORKS says which networks it offers.", net=self.app.network))}</p>')
         langs = pick('lang', lang(), [(k, v, '') for k, v in LANGS.items()])

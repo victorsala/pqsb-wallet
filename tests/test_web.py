@@ -742,7 +742,9 @@ def main():
         # mainnet: real bitcoin. A band on every page, a box to tick before a wallet is made or opened, bc1 addresses
         md = os.path.join(tmp, 'mainnet')
         site.apps['mainnet'] = web.App(md, 'mainnet', Syncing(node, False))
-        assert 'real bitcoin, with a wallet nobody has audited' in c.get('/preferences')[2]
+        body = c.get('/preferences')[2]
+        assert 'real bitcoin, with a wallet nobody has audited' in body
+        assert re.findall(r'name="net" value="(\w+)"', body) == ['regtest', 'signet', 'mainnet'], body     # from play to real
         c.extra = '; pqsbw_net=mainnet'
         body = c.get('/')[2]
         assert 'class="net real"' in body and 'This wallet has not been audited' in body and 'Open a wallet' in body, body

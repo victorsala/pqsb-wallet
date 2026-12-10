@@ -1,5 +1,9 @@
 # Changes
 
+## 0.12.5
+
+- Preferences lists the networks from play to real: regtest, signet, mainnet.
+
 ## 0.12.4
 
 - Preferences in three blocks: the language and the unit, with Save; the network and its chain server, with
