@@ -1,5 +1,5 @@
 # pqsb-wallet on signet and mainnet, at http://pqsbw.localhost:8771 on this machine only. It reads the chain from public
-# Esplora servers (signet: mempool.space; mainnet: Blockstream's), nothing to download; Preferences, on the page, can
+# Esplora servers (Blockstream's, and mempool.space's when it does not answer), nothing to download; Preferences, on the page, can
 # point it at another server or at a node of your own. Mainnet is real bitcoin and this wallet is not audited: put in
 # only what you can afford to lose.
 #     docker compose -f docker/compose.yaml up -d --build
@@ -10,7 +10,7 @@ name: pqsb-wallet
 
 services:
   wallet:
-    image: pqsb-wallet:0.12.9
+    image: pqsb-wallet:0.12.10
     build:
       context: ..
       dockerfile: docker/Dockerfile

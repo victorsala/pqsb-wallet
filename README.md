@@ -61,7 +61,7 @@ is the only door, and it asks for 12 words or makes new ones. The page listens o
 the other services you open as 127.0.0.1 or localhost. Firefox and Chrome know `pqsbw.localhost`; Safari only from macOS 26 (on an older
 macOS, add the line `127.0.0.1 pqsbw.localhost` to `/etc/hosts`).
 
-It reads the chain from mempool.space's Esplora server, so it works at once, with nothing to download (see [Where it
+It reads the chain from Blockstream's Esplora server, so it works at once, with nothing to download (see [Where it
 reads the chain](#where-it-reads-the-chain)). Signet coins are free: ask a signet faucet for some and pay them to the
 address the page gives you. To read from a signet node of your own in a container instead, add
 `-f docker/compose.node.yaml` to each command (the node takes some hours and about 7 GB to sync).
@@ -94,9 +94,8 @@ so. The same 12 words give other vaults on each network.
 
 Each network reads the chain from one source, picked in Preferences on the page (or in the configuration):
 
-- **An Esplora server**, the default on signet and mainnet. On signet `https://mempool.space/signet/api`, and
-  Blockstream's (`https://blockstream.info/signet/api`) when that one does not answer; on mainnet the other way
-  round (see [Mainnet](#mainnet)). Or any other Esplora server, one you run
+- **An Esplora server**, the default on signet and mainnet. Blockstream's (`https://blockstream.info/signet/api` on
+  signet), and mempool.space's when that one does not answer (see [Mainnet](#mainnet)). Or any other Esplora server, one you run
   yourself included (a self-hosted mempool or esplora). Nothing to download, but the server sees the addresses of your
   vaults and your IP address, and you trust it for what it says is on the chain. It cannot move your coins: the wallet
   signs on your machine. Nor can it make a vault spend its one signature on a coin that is not there: before signing,
@@ -116,7 +115,7 @@ QR codes.
 
 ```bash
 export PQSB_APP=/path/to/PQSB/pqai-btc-everything/implementation-app
-python3 -m pqsbw --network signet serve    # reads mempool.space; then open http://pqsbw.localhost:8771
+python3 -m pqsbw --network signet serve    # reads Blockstream's server; then open http://pqsbw.localhost:8771
 ```
 
 `python3 -m pqsbw --network signet doctor` says whether the machine has what the wallet needs: PQSB at that commit
@@ -136,7 +135,7 @@ names), else a default. The full list is at the top of [pqsbw/config.py](pqsbw/c
 | `PQSBW_NETWORK` | `regtest` | `regtest`, `signet` or `mainnet`: the network of the commands, and the one the page opens on |
 | `PQSBW_NETWORKS` | the one of `PQSBW_NETWORK` | the networks the page offers, comma separated |
 | `PQSBW_CHAIN` | `esplora` on signet and mainnet, `bitcoind` on regtest | where it reads the chain |
-| `PQSBW_ESPLORA` | `https://mempool.space/signet/api` on signet, `https://blockstream.info/api` on mainnet | the Esplora server |
+| `PQSBW_ESPLORA` | `https://blockstream.info/signet/api` on signet, `https://blockstream.info/api` on mainnet | the Esplora server |
 | `PQSBW_ESPLORA_MINE` | `false` | `true` for an Esplora server of your own, believed alone; otherwise the default servers are asked too before signing |
 | `PQSBW_DATA` | `~/.local/share/pqsbw` | a folder for each network, of its name: no wallet in it (see [What it keeps on disk](#what-it-keeps-on-disk)) |
 | `PQSBW_JOBS` | a folder in memory it finds itself (`$XDG_RUNTIME_DIR` or `/dev/shm`); only if there is none, `jobs/` in the network's folder, with a warning | a folder in memory (a tmpfs, such as one under `/run`) for the solver's job files, which hold a vault's secrets while it signs, so that they never touch a disk |

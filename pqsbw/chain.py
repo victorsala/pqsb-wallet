@@ -1,7 +1,7 @@
 """Where the wallet reads the chain, a source of one of two kinds behind the same calls:
 
     Esplora    an Esplora server's REST API: Blockstream's esplora, mempool.space and the copies people run of it
-               (https://mempool.space/signet/api is the default on signet). Nothing to download; the server sees the
+               (Blockstream's is the default on signet and mainnet). Nothing to download; the server sees the
                addresses of the vaults, and you trust it for what it says is on the chain.
     Bitcoind   your own Bitcoin Core node over RPC, with -blockfilterindex=1. It can be pruned, as long as it keeps the
                blocks since the wallet was made. Regtest has only this one.
@@ -29,6 +29,7 @@ import http.client
 import json
 import math
 import os
+import socket
 import threading
 import time
 import urllib.error
@@ -204,6 +205,35 @@ def public_url(url):
     return urllib.parse.urlunsplit(u._replace(netloc=u.hostname + (f':{u.port}' if u.port else ''))) if u.hostname else url
 
 
+class NoConnection(OSError):
+    """No address of a server took the connection in time."""
+
+
+def _connect_soon(address, timeout=None, source_address=None):
+    """socket.create_connection with Esplora.CONNECT seconds for all the addresses of the name together: Python's
+    gives each address the whole timeout, and a server with eight addresses that drops this machine took two minutes
+    to say nothing. The socket then waits `timeout` for each answer."""
+    until, last = time.time() + Esplora.CONNECT, None
+    try:
+        infos = socket.getaddrinfo(address[0], address[1], type=socket.SOCK_STREAM)
+    except OSError as e:
+        raise NoConnection(str(e)) from None
+    for family, kind, proto, _, addr in infos:
+        left = until - time.time()
+        if left <= 0:
+            break
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.settimeout(left)
+            sock.connect(addr)
+            sock.settimeout(timeout)
+            return sock
+        except OSError as e:
+            sock.close()
+            last = e
+    raise NoConnection(f'no connection in {Esplora.CONNECT} s' + (f' ({last})' if last else ''))
+
+
 class Esplora:
     partial = False                         # history() is always whole, whatever start it is given
     """An Esplora server: GET /blocks/tip/height, /address/:a/txs (and /txs/chain/:last for the older ones),
@@ -212,6 +242,7 @@ class Esplora:
     PAGE = 25                               # the confirmed transactions of one page of /address/:a/txs/chain
     WORKERS = 3
     CUT = (ConnectionResetError, BrokenPipeError, TimeoutError, http.client.IncompleteRead)
+    CONNECT = 2                             # seconds to connect, over all the addresses of its name: then it is down
 
     def __init__(self, url, network, timeout=15, mine=False):
         self.url, self.network, self.timeout, self.mine = url.rstrip('/'), network, timeout, mine
@@ -231,6 +262,7 @@ class Esplora:
             conn, reused = getattr(self._local, 'conn', None), True
             if conn is None:
                 conn, reused = self._kind(self._host, self._port, timeout=self.timeout), False
+                conn._create_connection = _connect_soon
                 self._local.conn = conn
             try:
                 conn.request('POST' if body is not None else 'GET', self._base + path, body, head)
@@ -241,6 +273,8 @@ class Esplora:
                 self._local.conn = None
                 if reused and attempt == 0:     # the server closed a connection kept open: a new one, at once
                     continue
+                if isinstance(e, NoConnection):     # down: no second try, so the next server is asked at once
+                    raise Unreachable(f'cannot reach the Esplora server at {public_url(self.url)}: {e}') from None
                 slow += isinstance(e, TimeoutError)
                 if isinstance(e, self.CUT) and attempt < 3 and slow < 2:     # a server that keeps not answering:
                     time.sleep(1 + 2 * attempt)     # give up soon, so the backup is asked; one cut once: again
@@ -410,24 +444,33 @@ class Failover:
     chose is never swapped for another."""
     partial = False                         # both are Esplora servers
 
-    def __init__(self, first, backup):
-        self.first, self.backup = first, backup
+    REST = 120                              # seconds a server is left for last once it did not answer
+
+    def __init__(self, *servers):
+        self.servers = list(servers)        # a queue: asked in this order
+        self._rest = {}                     # id(server): until when it goes after the others
+
+    first = property(lambda self: self.servers[0])
+    backup = property(lambda self: self.servers[1])
 
     def _try(self, name, *args):
-        try:
-            return getattr(self.first, name)(*args)
-        except Unreachable as first:
+        """The call, from the first server that answers: those that did not a moment ago are asked last, so a
+        server that is down costs its wait once, not at every call of a page."""
+        now, first = time.time(), None
+        for s in sorted(self.servers, key=lambda s: self._rest.get(id(s), 0) > now):
             try:
-                return getattr(self.backup, name)(*args)
-            except Unreachable:
-                raise first from None
+                return getattr(s, name)(*args)
+            except Unreachable as x:
+                self._rest[id(s)] = time.time() + self.REST
+                first = first or x
+        raise first
 
     def tip(self): return self._try('tip')
     def genesis(self): return self._try('genesis')
     def history(self, spks, start=0): return self._try('history', spks, start)
     def tx_hex(self, txid, block=None): return self._try('tx_hex', txid, block)
     def unspent(self, txid, vout): return self._try('unspent', txid, vout)
-    def sources(self): return [self.first, self.backup]
+    def sources(self): return list(self.servers)
     def broadcast(self, raw): return self._try('broadcast', raw)
     def fee_rate(self): return self._try('fee_rate')
     def first_block(self): return 0

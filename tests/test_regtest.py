@@ -491,6 +491,21 @@ def main():
             assert not _esplora_tx(dict(good, txid='zz')) and not _esplora_tx({'txid': 'ab' * 32})
             fo = Failover(Esplora('http://127.0.0.1:9', 'regtest'), ex)    # the first does not answer: the backup does
             assert fo.tip() == node.tip() and norm(fo.history(spks, w.birth)) == norm(node.history(spks, w.birth))
+            # and a first that did not answer is left alone for a while: each call to it would wait its whole timeout
+            assert fo._rest[id(fo.first)] > time.time()
+            def never(*a):
+                raise AssertionError('a server that is resting was asked first')
+            fo.first.tip = never
+            assert fo.tip() == node.tip()
+            # a queue of any length: the first that answers, and down means no connection in Esplora.CONNECT seconds
+            down = Esplora('http://127.0.0.1:9', 'regtest')
+            assert Failover(down, Esplora('http://127.0.0.1:9', 'regtest'), ex).tip() == node.tip()
+            t0 = time.time()
+            try:
+                Esplora('http://10.255.255.1:9', 'regtest').tip()       # an address nothing answers at
+                raise AssertionError('an address of nobody answered')
+            except ChainError as x:
+                assert 'cannot reach' in str(x) and time.time() - t0 < Esplora.CONNECT + 2, (x, time.time() - t0)
             try:                                            # a refusal is an answer: not passed to the backup
                 Failover(ex, Esplora('http://127.0.0.1:9', 'regtest')).broadcast('00')
                 raise AssertionError('broadcast a transaction of one byte')

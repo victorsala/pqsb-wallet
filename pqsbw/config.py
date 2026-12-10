@@ -2,7 +2,7 @@
 
 Each setting comes from the first of: an environment variable; the file named by PQSBW_CONFIG, or else
 ~/.config/pqsbw/config.toml if there is one; a default for a machine that runs its own node with tools/regtest.sh
-(regtest), or reads the chain from a public Esplora server (signet: mempool.space; mainnet: Blockstream's). In the
+(regtest), or reads the chain from a public Esplora server (Blockstream's, and mempool.space's when it does not answer). In the
 file, the settings of one network go in a table of its name:
 
     data = "/srv/pqsbw"                       # PQSBW_DATA: a folder for each network, of its name (no wallet in it)
@@ -17,7 +17,7 @@ file, the settings of one network go in a table of its name:
 
     [signet]
     chain = "esplora"                         # PQSBW_CHAIN: where it reads the chain, esplora or bitcoind (pqsbw/chain.py)
-    esplora = "https://mempool.space/signet/api"    # PQSBW_ESPLORA: the Esplora server (the default on signet)
+    esplora = "https://blockstream.info/signet/api" # PQSBW_ESPLORA: the Esplora server (the default on signet)
     esplora_mine = false                      # PQSBW_ESPLORA_MINE: true for a server of your own, which the wallet
                                               # believes alone; else the default servers are asked too before it signs
     rpc = "http://127.0.0.1:38332"            # PQSBW_RPC, for chain = "bitcoind": your own node
@@ -41,9 +41,9 @@ RPC_PORT = {'regtest': 18443, 'signet': 38332, 'mainnet': 8332}
 PAGE_PORT = {'regtest': 8770, 'signet': 8771, 'mainnet': 8772}
 CHAINS = ('esplora', 'bitcoind')
 DEFAULT_CHAIN = {'regtest': 'bitcoind', 'signet': 'esplora', 'mainnet': 'esplora'}   # regtest is of this machine only
-# Blockstream's first on mainnet, as Felt does: mempool.space turns away a wallet that asks about many addresses at once
-DEFAULT_ESPLORA = {'signet': 'https://mempool.space/signet/api', 'mainnet': 'https://blockstream.info/api'}
-BACKUP_ESPLORA = {'signet': 'https://blockstream.info/signet/api',     # asked when the default does not answer
+# Blockstream's first, as Felt does: mempool.space turns away a wallet that asks about many addresses at once
+DEFAULT_ESPLORA = {'signet': 'https://blockstream.info/signet/api', 'mainnet': 'https://blockstream.info/api'}
+BACKUP_ESPLORA = {'signet': 'https://mempool.space/signet/api',     # asked when the default does not answer
                   'mainnet': 'https://mempool.space/api'}
 
 

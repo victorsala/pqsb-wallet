@@ -1,5 +1,14 @@
 # Changes
 
+## 0.12.10
+
+- Signet reads the chain from Blockstream's server first, as mainnet does, and from mempool.space's when it does
+  not answer: mempool.space stops answering a wallet that asks about many addresses at once, and a new install hung
+  on its first open.
+- The default servers are a queue: a server gets 2 seconds to take the connection, over all the addresses of its
+  name, and then the next one is asked; one that did not answer goes last for two minutes. Before, each address of
+  a server that was down got the whole timeout, at every call, and the page seemed dead for minutes.
+
 ## 0.12.9
 
 - Docker: the image carries the certificate authorities, without which it could not read any `https://` chain

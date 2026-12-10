@@ -714,7 +714,7 @@ def main():
             assert code == 200 and 'not on signet, so nothing changed' in body, body
             assert 'name="esplora_pick_signet" value="https://blockstream.info/signet/api" checked' in body, body
             body = c.get('/preferences')[2]     # the network's public server, written in the field
-            assert 'name="esplora_pick_signet" value="https://mempool.space/signet/api" checked' in body, body
+            assert 'name="esplora_pick_signet" value="https://blockstream.info/signet/api" checked' in body, body
             assert 'name="esplora_signet" value=""' in body, body
             app.network = 'regtest'
             body = c.get('/preferences')[2]                              # regtest has no public server: no Esplora offered
@@ -740,7 +740,7 @@ def main():
             assert json.load(open(os.path.join(d, 'config.json')))['esplora_mine'] is False
             app.network = 'signet'          # a single server on signet: the default ones are asked too, and named
             body = c.get('/preferences')[2]
-            assert ('also asks https://mempool.space/signet/api and https://blockstream.info/signet/api about it' in body
+            assert ('also asks https://blockstream.info/signet/api and https://mempool.space/signet/api about it' in body
                     and 'name="esplora_mine_signet" value="yes">' in body), body
             app.network = 'regtest'
             assert chain({'chain': 'esplora', 'esplora': fake.url, 'esplora_mine': 'yes'})[0] == 303

@@ -67,7 +67,7 @@ coneixen `pqsbw.localhost`; Safari només des de macOS 26 (en un macOS més anti
 `127.0.0.1 pqsbw.localhost` a `/etc/hosts`). Per veure-la en català,
 posa `PQSBW_LANG: ca` a `docker/compose.yaml`, o tria «Català» a Preferències, a dalt de la pàgina.
 
-Llegeix la cadena del servidor Esplora de mempool.space, o sigui que funciona a l'instant i sense descarregar res
+Llegeix la cadena del servidor Esplora de Blockstream, o sigui que funciona a l'instant i sense descarregar res
 (vegeu [D'on llegeix la cadena](#don-llegeix-la-cadena)). Les monedes de signet són gratis: demana'n a una aixeta de
 signet i paga-les a l'adreça que et doni la pàgina. Per llegir-la d'un node signet propi, també en un contenidor,
 afegeix `-f docker/compose.node.yaml` a cada ordre (el node triga unes hores i ocupa uns 7 GB).
@@ -104,8 +104,8 @@ s'obre després de marcar una casella que ho diu. Les mateixes 12 paraules donen
 
 Cada xarxa llegeix la cadena d'una font, que es tria a Preferències, a la pàgina (o a la configuració):
 
-- **Un servidor Esplora**, el de per defecte a signet i mainnet. A signet, `https://mempool.space/signet/api`, i el de
-  Blockstream (`https://blockstream.info/signet/api`) quan aquell no respon; a mainnet, al revés (vegeu
+- **Un servidor Esplora**, el de per defecte a signet i mainnet. El de Blockstream
+  (`https://blockstream.info/signet/api` a signet), i el de mempool.space quan aquell no respon (vegeu
   [Mainnet](#mainnet)). O qualsevol altre servidor Esplora, també un de propi
   (un mempool o un esplora instal·lat per tu). No cal descarregar res, però el servidor veu les adreces dels teus
   vaults i la teva IP, i et refies del que diu que hi ha a la cadena. No et pot moure les monedes: la cartera signa a
@@ -126,7 +126,7 @@ per a regtest o per llegir del teu node. `qrcode` és opcional i dibuixa els QR.
 
 ```bash
 export PQSB_APP=/camí/a/PQSB/pqai-btc-everything/implementation-app
-python3 -m pqsbw --network signet serve    # llegeix de mempool.space; després obre http://pqsbw.localhost:8771
+python3 -m pqsbw --network signet serve    # llegeix del servidor de Blockstream; després obre http://pqsbw.localhost:8771
 ```
 
 La configuració (el node, la carpeta de dades, el port, l'idioma...) va per variables d'entorn o per
