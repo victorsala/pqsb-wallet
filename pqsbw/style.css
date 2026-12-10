@@ -132,3 +132,12 @@ animation:reading 1.75s ease-in-out infinite}
 @keyframes reading{0%,55%,100%{background:var(--line);transform:none}20%{background:var(--acc);transform:translateY(-.3rem)}}
 @media (prefers-reduced-motion:reduce){.reading i{animation-duration:3.5s}
 @keyframes reading{0%,55%,100%{background:var(--line)}20%{background:var(--acc)}}}
+/* Receive, an address made just now: it comes in with a move, in a green frame with a label */
+.note.big{font-size:1.1rem;font-weight:600}
+.fresh{position:relative;border:2px solid var(--acc);border-radius:calc(var(--r) + 6px);padding:.9rem .9rem .2rem;
+margin:.6rem 0 1rem;background:var(--acc2);animation:fresh .7s cubic-bezier(.2,.9,.3,1.2)}
+.fresh .newtag{position:absolute;top:-.8rem;left:1.2rem;background:var(--acc);color:#fff;font-size:.8rem;font-weight:700;
+letter-spacing:.08em;text-transform:uppercase;padding:.15rem .7rem;border-radius:99px;animation:newtag 1.2s ease-in-out 3}
+@keyframes fresh{0%{opacity:0;transform:translateY(1.2rem) scale(.94)}100%{opacity:1;transform:none}}
+@keyframes newtag{50%{transform:scale(1.18)}}
+@media (prefers-reduced-motion:reduce){.fresh,.fresh .newtag{animation:none}}

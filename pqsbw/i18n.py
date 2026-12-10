@@ -404,6 +404,7 @@ CA = {
     'Vaults with a balance': 'Vaults amb saldo',
     '{x} among them all': '{x} entre tots',
     'Receive': 'Rebre',
+    'New': 'Nova',
     'the address of an empty vault': "l'adreça d'un vault buit",
     'Send': 'Enviar',
     '{n} vault ready': '{n} vault a punt',

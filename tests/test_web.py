@@ -370,6 +370,7 @@ def main():
         assert c.post('/receive/new', {})[:2] == (303, '/receive?v=0&new=1') and a0 in c.get('/receive')[2]
         body = c.get('/receive?v=0&new=1')[2]
         assert 'New address made: vault 0' in body and a0 in body and 'class="btn sec once"' in body, body
+        assert 'class="fresh"' in body and 'class="fresh"' not in c.get('/receive?v=0')[2] and '>Vault 0</span></h1>' in body
         assert 'New address made' not in c.get('/receive?v=0')[2] and 'New address made' not in c.get('/receive?v=7&new=1')[2]
         body = c.get('/vaults?show=ready&fresh=1')[2]
         assert 'href="/receive?v=0"' in body and 'show=ready" class="on"' in body and 'http-equiv' not in body, body

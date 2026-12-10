@@ -1075,13 +1075,16 @@ class Handler(BaseHTTPRequestHandler):
         cost = (f'<p class="note">{e(t("Spending this vault will cost about {fee} at today’s {rate} sat/vB ({vb} vB): receive well above that, or the fee takes most of it.", fee=amount(cost[2]), rate=num(round(cost[1], 1)), vb=count(cost[0])))}</p>'
                 if cost else '')
         others = [o['index'] for o in (w.last or {}).get('vaults', []) if o['status'] == 'waiting' and o['index'] != i]
-        body = (f'<h1>{e(t("Receive"))}</h1>'
-                + (f'<p class="note ok">{e(t("New address made: vault {i}. Copy it below.", i=i))}</p>' if new else '')
+        # The vault's number next to the title, always. An address made just now comes in with a move, a green frame
+        # and a label, so that it cannot be taken for the one the page showed before.
+        body = (f'<h1>{e(t("Receive"))}<span class="st st-protected">Vault {i}</span></h1>'
+                + (f'<p class="note ok big">{e(t("New address made: vault {i}. Copy it below.", i=i))}</p>' if new else '')
                 + '<p class="mut">'
                 + t('Pay to this address from your wallet. It is <a href="/vault/{i}">vault {i}</a>: empty, with nothing on '
-                    'the way and never signed.', i=i) + f'</p>{qr}'
-                f'<p class="addr">{e(grouped(addr))}</p>'
-                f'<input class="copy" type="text" readonly value="{e(addr)}" aria-label="{e(t("address to copy"))}">'
+                    'the way and never signed.', i=i) + '</p>'
+                + (f'<div class="fresh"><span class="newtag">{e(t("New"))}</span>' if new else '<div>') +
+                f'{qr}<p class="addr">{e(grouped(addr))}</p>'
+                f'<input class="copy" type="text" readonly value="{e(addr)}" aria-label="{e(t("address to copy"))}"></div>'
                 f'<p class="note">{e(t("One address, one payment. A vault can be spent only once and only with one coin: if you expect another, ask for a new address."))}</p>{cost}')
         if unpaid:
             body += (f'<p class="note">{e(t("There is no new address yet: the last {n} given have not been paid. A wallet restored from its words looks only {gap} vaults past the last one used, and it would not find a payment further on. Give this one, or wait until one of them is paid.", n=unpaid, gap=GAP))}</p>')

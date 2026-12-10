@@ -1,5 +1,10 @@
 # Changes
 
+## 0.12.15
+
+- Receive: an address made just now comes in with a move, in a green frame labelled "New". The vault's number is
+  always next to the title.
+
 ## 0.12.14
 
 - "New address" opens the page of the address just made, and says so: before, the page stayed on the address
