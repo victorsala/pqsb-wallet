@@ -200,6 +200,8 @@ CA = {
     'PQSB wallet': 'Cartera PQSB',
     'Preferences': 'Preferències',
     'Network and chain server': 'Xarxa i servidor de la cadena',
+    'Another server': 'Un altre servidor',
+    'its address, or one of your own': "la seva adreça, o un de teu",
     'Pick the network and, under it, where its chain is read from. The same words open another wallet on each network.':
         "Tria la xarxa i, a sota, d'on se'n llegeix la cadena. Les mateixes paraules obren una altra cartera a cada xarxa.",
     'Changing the network goes back to the first page.': 'Canviar de xarxa torna a la portada.',

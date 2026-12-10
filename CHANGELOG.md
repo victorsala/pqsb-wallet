@@ -1,5 +1,13 @@
 # Changes
 
+## 0.12.2
+
+- Preferences is a chain of choices: the network; under it, how its chain is read; and only under "An Esplora
+  server" its servers (the network's public ones to tick, or another one typed), only under "Your own Bitcoin Core
+  node" its address, user and password. A public server ticked is never taken as one's own.
+- Save always goes home (the first page, with no wallet open), which says what was saved. A server that does not
+  answer stays in Preferences, with the reason.
+
 ## 0.12.1
 
 - Preferences is one form with one Save button. Each network has its chain server under it, shown when the network

@@ -602,7 +602,7 @@ class Handler(BaseHTTPRequestHandler):
                            f'{" checked" if v == current else ""}><span class="t">{e(shown)}</span>'
                            f'<span class="d">{e(about)}</span></label>' for v, shown, about in items)
         picked = picked or self.app
-        nets = ''.join(f'<div class="netpick"><label class="pick"><input type="radio" name="net" value="{e(a.network)}"'
+        nets = ''.join(f'<div class="step"><label class="pick"><input type="radio" name="net" value="{e(a.network)}"'
                        f'{" checked" if a is picked else ""}><span class="t">{e(a.network)}</span>'
                        f'<span class="d">{e(t(ABOUT_NET[a.network]))}</span></label>'
                        f'<div class="sub">{self._chain_form(a, typed or {})}</div></div>' for a in self.site.apps.values())
@@ -611,11 +611,7 @@ class Handler(BaseHTTPRequestHandler):
         langs = pick('lang', lang(), [(k, v, '') for k, v in LANGS.items()])
         units = pick('unit', unit_code(), [('sats', 'sats', t('whole numbers: 100,000,000 make a bitcoin')),
                                            ('btc', 'BTC', t('bitcoins, with 8 decimals'))])
-        note = {'saved': t('Preferences saved.'),
-                'chain': t('Connected: it reads the chain from {where}.', where=self.app.node.describe())}.get(done)
-        note = f'<p class="note ok">{e(note)}</p>' if note else ''
-        if error:
-            note += f'<p class="note">{e(error)}</p>'
+        note = f'<p class="note">{e(error)}</p>' if error else ''
         close = (f'<h2>{e(t("Wallet"))}</h2>'
                  f'<form method="post" action="/close">{self._csrf()}<button class="btn sec wide">{e(t("Close the wallet"))}</button></form>'
                  f'<p class="hint">{e(t("This browser forgets everything. To come back, type the 12 words, or make a new wallet."))}</p>'
@@ -646,36 +642,41 @@ class Handler(BaseHTTPRequestHandler):
             return head
         own = chain.own_settings(a.dir)
         mine = {k[:-len(n) - 1]: v for k, v in typed.items() if k.endswith('_' + n)}     # what was typed for this network
-        kind = mine.get('chain') or own.get('chain') or 'default'
+        pick = mine or own
+        kind = pick.get('chain') or 'default'
         try:
             default = a.default().describe()
         except ChainError as x:
             default = str(x)
 
-        def opt(v, shown, about):
-            return (f'<label class="pick"><input type="radio" name="chain_{n}" value="{v}"{" checked" if v == kind else ""}>'
-                    f'<span class="t">{e(shown)}</span><span class="d">{e(about)}</span></label>')
+        def step(name, v, on, shown, about, under=''):
+            """A choice, and what it asks next: shown only once it is ticked (style.css, .step)."""
+            return (f'<div class="step"><label class="pick"><input type="radio" name="{name}_{n}" value="{e(v)}"'
+                    f'{" checked" if on else ""}><span class="t">{e(shown)}</span><span class="d">{e(about)}</span></label>'
+                    + (f'<div class="sub">{under}</div>' if under else '') + '</div>')
 
-        def field(name, label, kind_='text', value='', more=''):
+        def field(name, label, kind_='text', value=''):
             return (f'<label class="f">{e(label)}</label><input type="{kind_}" name="{name}_{n}" value="{e(value)}" '
-                    f'autocomplete="off" spellcheck="false"{more}>')
-        pick = mine or own
+                    f'autocomplete="off" spellcheck="false">')
         public = [u for u in (DEFAULT_ESPLORA.get(n), BACKUP_ESPLORA.get(n)) if u]
-        servers = (f'<datalist id="esplora-servers-{n}">' + ''.join(f'<option value="{e(u)}">' for u in public)
-                   + '</datalist>' if public else '')    # the browser offers them in the field, no script needed
+        url = pick.get('esplora') or ''
+        which = pick.get('esplora_pick') or (url if url in public else 'other' if url else (public[:1] or ['other'])[0])
+        another = ('<div class="card">' + field('esplora', t('Esplora server'), 'url', '' if which in public else url)
+                   + (f'<label class="agree"><input type="checkbox" name="esplora_mine_{n}" value="yes"'
+                      f'{" checked" if pick.get("esplora_mine") in (True, "yes") and which not in public else ""}> '
+                      f'{e(t("This Esplora server is my own: believe it alone. Otherwise, before signing, the wallet also asks the default servers about the coin."))}</label>'
+                      if public else '') + '</div>')
+        seen = f'<p class="hint">{e(t("A public server sees the addresses of your vaults and your IP address, and you trust it for what it says is on the chain. Your own node shows nothing to anyone."))}</p>'
+        esplora = (''.join(step('esplora_pick', u, which == u, urllib.parse.urlsplit(u).hostname, u) for u in public)
+                   + step('esplora_pick', 'other', which not in public, t('Another server'), t('its address, or one of your own'), another)
+                   if public else another) + seen
+        node = ('<div class="card">' + field('rpc', t('Bitcoin Core: address'), 'url', pick.get('rpc', ''))
+                + field('rpc_user', t('Bitcoin Core: user'), 'text', pick.get('rpc_user', ''))
+                + field('rpc_password', t('Bitcoin Core: password'), 'password') + '</div>')
         return (head
-                + opt('default', t('The default'), default)
-                + opt('esplora', t('An Esplora server'), t('mempool.space, Blockstream or one of your own; nothing to download'))
-                + opt('bitcoind', t('Your own Bitcoin Core node'), t('with -blockfilterindex=1, and a user and password (rpcauth)'))
-                + '<div class="card">' + field('esplora', t('Esplora server'), 'url', pick.get('esplora') or (public[:1] or [''])[0],
-                                               f' list="esplora-servers-{n}"' if public else '') + servers
-                + (f'<label class="agree"><input type="checkbox" name="esplora_mine_{n}" value="yes"'
-                   f'{" checked" if pick.get("esplora_mine") in (True, "yes") else ""}> '
-                   f'{e(t("This Esplora server is my own: believe it alone. Otherwise, before signing, the wallet also asks the default servers about the coin."))}</label>'
-                   if public else '')
-                + field('rpc', t('Bitcoin Core: address'), 'url', pick.get('rpc', '')) + field('rpc_user', t('Bitcoin Core: user'), 'text', pick.get('rpc_user', ''))
-                + field('rpc_password', t('Bitcoin Core: password'), 'password')
-                + f'<p class="hint">{e(t("A public server sees the addresses of your vaults and your IP address, and you trust it for what it says is on the chain. Your own node shows nothing to anyone."))}</p></div>'
+                + step('chain', 'default', kind == 'default', t('The default'), default)
+                + step('chain', 'esplora', kind == 'esplora', t('An Esplora server'), t('mempool.space, Blockstream or one of your own; nothing to download'), esplora)
+                + step('chain', 'bitcoind', kind == 'bitcoind', t('Your own Bitcoin Core node'), t('with -blockfilterindex=1, and a user and password (rpcauth)'), node)
                 + f'<p class="hint">{e(t("It is the server of this page, for every wallet of {net}: whoever can open this page can change it.", net=n))}</p>')
 
     def _chain_asked(self, a, f):
@@ -689,7 +690,12 @@ class Handler(BaseHTTPRequestHandler):
             return None
         url = re.compile(r'https?://[^\s<>"]+')
         if kind == 'esplora':
-            own = {'chain': 'esplora', 'esplora': f.get(f'esplora_{n}', '').strip(), 'esplora_mine': f.get(f'esplora_mine_{n}') == 'yes'}
+            public = [u for u in (DEFAULT_ESPLORA.get(n), BACKUP_ESPLORA.get(n)) if u]
+            if f.get(f'esplora_pick_{n}') in public:            # one of the network's public servers, ticked: never one's own
+                own = {'chain': 'esplora', 'esplora': f[f'esplora_pick_{n}'], 'esplora_mine': False}
+            else:                                               # another one, typed
+                own = {'chain': 'esplora', 'esplora': f.get(f'esplora_{n}', '').strip(),
+                       'esplora_mine': f.get(f'esplora_mine_{n}') == 'yes'}
             if was == kind and own['esplora'] == now.get('esplora') and own['esplora_mine'] == bool(now.get('esplora_mine')):
                 return None
             if not url.fullmatch(own['esplora']):
@@ -718,8 +724,8 @@ class Handler(BaseHTTPRequestHandler):
     def post_prefs(self, f):
         """The one form of Preferences: the network, its chain server, the language and the unit. A chain server that
         does not answer changes nothing at all. A source that answers is kept in its network's config.json, which wins
-        over the config; the default takes that file away. Another network closes the wallet and goes to the first
-        page."""
+        over the config; the default takes that file away. Another network closes the wallet. Saved, it goes home (the
+        first page, with no wallet open), which says so."""
         a = self.site.apps.get(f.get('net')) or self.app
         asked = self._chain_asked(a, f)
         if isinstance(asked, str):
@@ -744,7 +750,7 @@ class Handler(BaseHTTPRequestHandler):
         closed = moved and self.w is not None
         if moved:                           # one wallet a browser: another network closes it
             self.site.forget(self.browser)
-        self._redirect('/?done=closed' if closed else '/' if moved else '/preferences?done=chain' if asked else '/preferences?done=saved',
+        self._redirect('/?done=closed' if closed else '/?done=chain' if asked else '/?done=saved',      # always home, or the first page
                        [('Set-Cookie', f'{k}={v}{KEEP}') for k, v in keep])
 
     # ------------------------------------------------------------ no wallet open: open one with its words, or make one
@@ -844,9 +850,16 @@ class Handler(BaseHTTPRequestHandler):
         return (f'<p class="note">{e(t("The node is still syncing: block {h} of {all}. Wait for it before you open a wallet.", h=count(sync[0]), all=count(sync[1])))}</p>'
                 if sync else '')
 
+    def _saved(self, done):
+        """What home, or the first page, says after Preferences was saved."""
+        return {'saved': t('Preferences saved.'),
+                'chain': t('Connected: it reads the chain from {where}.', where=self.app.node.describe())}.get(done)
+
     def page_start(self, done=None):
         """No wallet open: two big buttons, make a new one or open one with its 12 words."""
+        saved = self._saved(done)
         note = {'closed': f'<p class="note ok">{e(t("Wallet closed: this browser forgot everything."))}</p>',
+                'saved': f'<p class="note ok">{e(saved)}</p>', 'chain': f'<p class="note ok">{e(saved)}</p>',
                 'dropped': f'<p class="note">{e(t("Words typed wrong {n} times in a row: the wallet was closed. To open it again, type its 12 words.", n=MISSES))}</p>'
                 }.get(done, '') + self._syncing()
         body = (f'<h1>{e(t("Welcome to the PQSB wallet"))}</h1>'
@@ -899,7 +912,7 @@ class Handler(BaseHTTPRequestHandler):
     def page_home(self, done=None):
         s = self._scan()
         tot = s['total']
-        msg = {'new': t('Wallet created. You can receive now.')}.get(done)
+        msg = {'new': t('Wallet created. You can receive now.')}.get(done) or self._saved(done)
         notes = f'<p class="note ok">{e(msg)}</p>' if msg else ''
         notes += ''.join(f'<p class="note">Vault <a href="/vault/{v["index"]}">{v["index"]}</a>: {status(v["status"])} '
                          f'{e(status_why(v["status"]))}</p>' for v in s['vaults'] if v['status'] in WARN)

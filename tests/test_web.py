@@ -398,12 +398,12 @@ def main():
 
         # Catalan: Preferences sets a cookie (and nothing for a value it does not know)
         code, where, _ = c.post('/preferences', {'lang': 'ca', 'unit': 'sats', 'net': 'regtest'})
-        assert (code, where) == (303, '/preferences?done=saved'), (code, where)
+        assert (code, where) == (303, '/?done=saved'), (code, where)
         assert any(x.startswith('pqsbw_lang=ca;') for x in c.set) and any(x.startswith('pqsbw_net=regtest;') for x in c.set), c.set
         c.post('/preferences', {'lang': 'xx', 'unit': 'eur', 'net': 'main'})
         assert c.set == [], c.set
         c.extra = '; pqsbw_lang=ca'
-        assert 'Preferències desades' in c.get('/preferences?done=saved')[2]
+        assert 'Preferències desades' in c.get('/?done=saved')[2]
         body = c.get('/history')[2]
         assert '<html lang="ca">' in body and 'Avui' in body and 'Enviat · Vault 0' in body and 'Rebut · Vault 1' in body, body
         bals = re.findall(r'saldo ([0-9.]+)<', body)
@@ -639,27 +639,44 @@ def main():
             code, _, body = chain({'chain': 'esplora', 'esplora': fake.url}, 'signet')
             assert code == 200 and 'That server is on regtest, not on signet, so nothing changed' in body, body
             assert not os.path.exists(os.path.join(d, 'config.json')) and app.node is node
-            assert 'list="esplora-servers-signet"' in body and '<option value="https://blockstream.info/signet/api">' in body, body
+            # a chain of choices: the network, how its chain is read, and only under Esplora its servers (the public
+            # ones to tick, or another one typed), only under Bitcoin Core its address, user and password
+            assert 'name="esplora_pick_signet" value="https://blockstream.info/signet/api"' in body, body
+            assert re.search(r'name="esplora_pick_signet" value="other" checked>.*?<div class="sub"><div class="card">.*?name="esplora_signet"', body, re.S), body
+            assert re.search(r'name="chain_signet" value="bitcoind">.*?<div class="sub"><div class="card">.*?name="rpc_signet".*?name="rpc_password_signet"', body, re.S), body
+            assert not re.search(r'name="chain_signet" value="default"[^>]*>(?:(?!<div class="step">).)*<div class="sub">', body, re.S), body
+            asked = []                      # a public server ticked is the one asked, and never one's own
+            real, web.chain.source = web.chain.source, lambda net, **own: asked.append(own) or node
+            try:
+                code, _, body = chain({'chain': 'esplora', 'esplora_pick': 'https://blockstream.info/signet/api',
+                                       'esplora': fake.url, 'esplora_mine': 'yes'}, 'signet')
+            finally:
+                web.chain.source = real
+            assert asked == [{'chain': 'esplora', 'esplora': 'https://blockstream.info/signet/api', 'esplora_mine': False}], asked
+            assert code == 200 and 'not on signet, so nothing changed' in body, body
+            assert 'name="esplora_pick_signet" value="https://blockstream.info/signet/api" checked' in body, body
             body = c.get('/preferences')[2]     # the network's public server, written in the field
-            assert 'name="esplora_signet" value="https://mempool.space/signet/api"' in body, body
+            assert 'name="esplora_pick_signet" value="https://mempool.space/signet/api" checked' in body, body
+            assert 'name="esplora_signet" value=""' in body, body
             app.network = 'regtest'
-            assert 'esplora-servers' not in c.get('/preferences')[2]     # regtest has no public server
+            assert 'esplora_pick' not in c.get('/preferences')[2]        # regtest has no public server: only the field
             app.use(Esplora('http://127.0.0.1:9', 'regtest'))           # a source that fails: the page says where to change it
             code, _, body = c.get('/')
             assert code == 400 and 'cannot reach the Esplora server' in body and 'href="/preferences#chain"' in body, (code, body)
             app.use(node)
             code, where, _ = chain({'chain': 'esplora', 'esplora': fake.url})
-            assert (code, where) == (303, '/preferences?done=chain'), (code, where)
+            assert (code, where) == (303, '/?done=chain'), (code, where)
             assert isinstance(app.node, Esplora) and W().node is app.node
             # saved again as it is, or with another language only: it connects to nothing, and the source stays
             got = app.node
-            assert chain({'chain': 'esplora', 'esplora': fake.url})[:2] == (303, '/preferences?done=saved') and app.node is got
-            assert c.post('/preferences', {'net': 'regtest', 'lang': 'ca', 'unit': 'btc'})[:2] == (303, '/preferences?done=saved')
+            assert chain({'chain': 'esplora', 'esplora': fake.url})[:2] == (303, '/?done=saved') and app.node is got
+            assert c.post('/preferences', {'net': 'regtest', 'lang': 'ca', 'unit': 'btc'})[:2] == (303, '/?done=saved')
             assert app.node is got and chain({'chain': 'bitcoind', 'rpc': '', 'rpc_user': '', 'rpc_password': ''})[0] == 200
             assert app.node is got and json.load(open(os.path.join(d, 'config.json')))['chain'] == 'esplora'
             assert oct(os.stat(os.path.join(d, 'config.json')).st_mode & 0o777) == '0o600'
-            body = c.get('/preferences?done=chain')[2]
-            assert f'Connected: it reads the chain from Esplora, {fake.url}' in body and 'value="esplora" checked' in body, body
+            assert f'Connected: it reads the chain from Esplora, {fake.url}' in c.get('/?done=chain')[2]     # home says so
+            body = c.get('/preferences')[2]
+            assert 'value="esplora" checked' in body and 'Connected' not in body, body
             assert 'no default server to ask too' in body, body         # regtest: no one else to ask
             assert json.load(open(os.path.join(d, 'config.json')))['esplora_mine'] is False
             app.network = 'signet'          # a single server on signet: the default ones are asked too, and named
@@ -677,9 +694,9 @@ def main():
             assert seen not in c.get('/history')[2]
             assert W().scan()['total'] == before and 'Confirmed balance' in c.get('/')[2]
             code, where, _ = chain({'chain': 'default'})
-            assert (code, where) == (303, '/preferences?done=chain') and app.node is node
+            assert (code, where) == (303, '/?done=chain') and app.node is node
             assert not os.path.exists(os.path.join(d, 'config.json'))
-            assert chain({'chain': 'default'})[:2] == (303, '/preferences?done=saved') and app.node is node
+            assert chain({'chain': 'default'})[:2] == (303, '/?done=saved') and app.node is node
         finally:
             fake.close()
             app.network = 'regtest'
@@ -691,7 +708,7 @@ def main():
         body = c.get('/preferences')[2]
         assert 'name="net" value="signet"' in body and 'offers only' not in body, body
         assert 'coins have no value</span>' in body and 'Changing the network closes the wallet.' in body, body
-        assert c.post('/preferences', {'net': 'regtest', 'lang': 'en', 'unit': 'sats'})[:2] == (303, '/preferences?done=saved')
+        assert c.post('/preferences', {'net': 'regtest', 'lang': 'en', 'unit': 'sats'})[:2] == (303, '/?done=saved')
         assert W() is not None                  # the same network: nothing closes
         code, where, _ = c.post('/preferences', {'net': 'signet', 'lang': 'en', 'unit': 'sats'})
         assert (code, where) == (303, '/?done=closed') and br().wallet is None, (code, where)
@@ -710,7 +727,7 @@ def main():
         code, where, _ = c.post('/preferences', {'net': 'regtest', 'lang': 'en', 'unit': 'sats'})
         assert (code, where) == (303, '/?done=closed') and br().wallet is None, (code, where)
         assert c.get('/new')[0] == 200 and br().pending[0] == 'regtest'                     # new words, then another
-        assert c.post('/preferences', {'net': 'signet', 'lang': 'en', 'unit': 'sats'})[:2] == (303, '/')    # network:
+        assert c.post('/preferences', {'net': 'signet', 'lang': 'en', 'unit': 'sats'})[:2] == (303, '/?done=saved')    # network:
         assert br().pending is None                                                          # they go too
         print('network: ok')
 
