@@ -1,5 +1,11 @@
 # Changes
 
+## 0.12.7
+
+- A second click on Sign while that wallet is signing no longer says the wallet is busy: a page says the spend is
+  being signed and moves on by itself to the vault, which tells how it went (sent, signed and not sent, or nothing
+  signed). The two sign buttons also stop taking mouse clicks once clicked.
+
 ## 0.12.6
 
 - Close says first when there are spends signed and not confirmed, which closing forgets: the list, a way back, and

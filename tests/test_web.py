@@ -512,6 +512,24 @@ def main():
         assert (code, where) == (303, f'/vault/{j}?done=broadcast') and W().record(j)['broadcast'], (code, where)
         W().last = None
         assert 'Spend sent: it is in the mempool now.' in c.get(f'/vault/{j}?done=broadcast')[2]
+        # Sign clicked again while that wallet is signing: no error and no second signature, but a page that waits and
+        # goes by itself to the vault's, which says how it ended. Another wallet's signing is only "busy"
+        form2 = dict(review(k2), then='send')
+        assert 'class="btn wide once" name="then" value="send"' in c.post(f'/send/{k2}', {'n': '1', 'unit': 'sats', 'to0': to, 'amt0': '20000', 'rate': '2', 'action': 'check'})[2]
+        app.lock.acquire()
+        try:
+            code, _, body = c.post(f'/send/{k2}/sign', form2)
+            assert code == 400 and 'the wallet is busy' in body, body
+            app.signing[W().check] = k2
+            code, _, body = c.post(f'/send/{k2}/sign', form2)
+            assert code == 200 and f'<meta http-equiv="refresh" content="1;url=/vault/{k2}?done=wait">' in body, body
+            assert f'Signing vault {k2}…' in body and 'once is enough' in body and W().record(k2) is None, body
+        finally:
+            app.signing.clear()
+            app.lock.release()
+        assert 'Nothing was signed. Check the spend and sign it again.' in c.get(f'/vault/{k2}?done=wait')[2]
+        assert 'Spend sent: it is in the mempool now.' in c.get(f'/vault/{j}?done=wait')[2]
+
         form = review(k2)
 
         class Down:                             # a chain source that does not answer at all

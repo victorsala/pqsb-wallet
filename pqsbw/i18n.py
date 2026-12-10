@@ -148,6 +148,13 @@ CA = {
     'Exposed': 'Exposada',
     'it holds a payment its one spend does not take: this wallet cannot spend it':
         'hi ha un pagament que la seva única despesa no agafa: aquesta cartera no el pot gastar',
+    # Sign clicked again while it signs
+    'Signing vault {i}…': 'Signant el vault {i}…',
+    'Signing': 'Signant',
+    'Your spend is being signed: once is enough. It takes a few seconds, sometimes a minute. This page moves on by itself when it is done.':
+        "La teva despesa s'està signant: amb un cop n'hi ha prou. Triga uns segons, de vegades un minut. Aquesta pàgina continua sola quan acabi.",
+    'See how it went': 'Mira com ha anat',
+    'Nothing was signed. Check the spend and sign it again.': "No s'ha signat res. Revisa la despesa i torna-la a signar.",
     # closing with spends not confirmed, and a fee under the estimate
     'The servers do not agree on today’s fee: between {a} and {b} sat/vB. The form starts with {r}.':
         "Els servidors no coincideixen en la comissió d'avui: entre {a} i {b} sat/vB. El formulari comença amb {r}.",

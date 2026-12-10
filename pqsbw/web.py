@@ -174,6 +174,7 @@ class App:
         self.dir, self.network, self.node, self.default = datadir, network, node, default
         self.jobs = JobFolder(jobs) if jobs else JobFolder(os.path.join(datadir, 'jobs'), made=True)
         self.lock = threading.Lock()
+        self.signing = {}                   # a wallet's name (Wallet.check): the vault it is signing now, for a second click
         self.wallets = weakref.WeakValueDictionary()   # a name of the words (Wallet.check): the wallet open with them
         self.jobs.clean()                   # job files a signing left when the page died
         self.old = old_wallet(datadir)      # a wallet folder of 0.9.2 or before, which this version does not read
@@ -411,12 +412,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.end_headers()
 
-    def _html(self, code, title, inner):
-        self._send(code, f'<!doctype html><html lang="{lang()}"><head><meta charset="utf-8"><title>{e(title)}</title>'
+    def _html(self, code, title, inner, head=''):
+        self._send(code, f'<!doctype html><html lang="{lang()}"><head><meta charset="utf-8"><title>{e(title)}</title>{head}'
                          f'<meta name="viewport" content="width=device-width,initial-scale=1">'
                          f'<link rel="stylesheet" href="/style.css"></head><body><div class="wrap">{inner}</div></body></html>')
 
-    def _page(self, title, body, code=200, back=True):
+    def _page(self, title, body, code=200, back=True, head=''):
         real = self.app.network not in TEST_NETWORKS
         w = getattr(self, 'w', None)
         fp = f'<span class="fp" title="{e(t(FINGERPRINT))}">{e(w.fingerprint)}</span>' if w else ''
@@ -425,7 +426,7 @@ class Handler(BaseHTTPRequestHandler):
                f'<a class="prefs" href="/preferences">{e(t("Preferences"))}</a></header>'
                + (f'<p class="real">{e(t(RISK))}</p>' if real else '')        # on every page of mainnet
                + (f'<a class="back" href="/">{e(t("← Home"))}</a>' if back else ''))
-        self._html(code, title, top + body)
+        self._html(code, title, top + body, head)
 
     def _error(self, msg, code=400, more=''):
         self._page(t('Error'), f'<h1>{e(t("Could not do it"))}</h1><p class="note">{e(msg)}</p>{more}', code)
@@ -528,6 +529,9 @@ class Handler(BaseHTTPRequestHandler):
             if p == ['preferences']:
                 return self.post_prefs(f)
             if not self.app.lock.acquire(timeout=1):
+                now = self.app.signing.get(self.w.check) if self.w else None
+                if now is not None:         # a second click while its own spend is being signed: wait for that one
+                    return self.page_signing(now)
                 return self._error(t('the wallet is busy (signing?): try again in a while'))
             try:
                 w = self.w
@@ -565,6 +569,7 @@ class Handler(BaseHTTPRequestHandler):
                             return self.page_review(i, self._rows(f), f.get('rate', ''),
                                                     w.plan(i, self._pays(f), self._rate(f), f.get('coin') or None),
                                                     t('A word is not the right one: nothing was signed.'))
+                        self.app.signing[w.check] = i           # until this request ends (the lock's finally)
                         w.spend(i, self._pays(f), self._rate(f), expect=f.get('plan', ''),
                                 high_fee_ok=f.get('high_fee') == 'yes', coin=f.get('coin') or None,
                                 left_ok=f.get('left_ok') == 'yes')
@@ -584,6 +589,8 @@ class Handler(BaseHTTPRequestHandler):
                     w.last = None
                     return self._redirect(f'/vault/{p[1]}?done=broadcast')
             finally:
+                if self.w is not None:
+                    self.app.signing.pop(self.w.check, None)
                 self.app.lock.release()
             self._send(404, 'not found', 'text/plain')
         except Dropped:
@@ -866,6 +873,14 @@ class Handler(BaseHTTPRequestHandler):
             return [(v['index'], not v['unsent']) for v in self._scan()['vaults'] if v['unsent'] or v['outgoing']]
         except ChainError:
             return [(i, bool(r.get('broadcast'))) for i, r in sorted(self.w._records().items()) if r and not r.get('recovered')]
+
+    def page_signing(self, i):
+        """Sign was clicked again while vault i is being signed: nothing is signed twice. This page goes by itself to
+        the vault's, which answers once the signing (and the sending) is over, and says how it ended."""
+        body = (f'<h1>{e(t("Signing vault {i}…", i=i))}</h1>'
+                f'<p class="note ok">{e(t("Your spend is being signed: once is enough. It takes a few seconds, sometimes a minute. This page moves on by itself when it is done."))}</p>'
+                f'<a class="btn sec wide" href="/vault/{i}?done=wait">{e(t("See how it went"))}</a>')
+        self._page(t('Signing'), body, back=False, head=f'<meta http-equiv="refresh" content="1;url=/vault/{i}?done=wait">')
 
     def page_close(self, waiting):
         """Close was asked with spends signed and not confirmed: what closing forgets, and a second button."""
@@ -1200,8 +1215,8 @@ class Handler(BaseHTTPRequestHandler):
                 f'<p class="note">{t("A vault is signed <b>only once</b>. Once signed, this spend is the only one it will have: if you do not send it, the money stays in the vault but you cannot make any other.")}</p>'
                 f'<form method="post" action="/send/{i}/sign">{self._csrf()}{signs}'
                 f'<p class="mut">{e(t("To sign, type these three of your 12 words."))}</p>{self._ask(self._three(keep=error is not None), error)}{box}'
-                f'<button class="btn wide" name="then" value="send">{e(t("Sign and send ({net})", net=self.app.network))}</button>'
-                f'<button class="btn sec wide" name="then" value="keep">{e(t("Only sign: I will send it later, or from my own node"))}</button></form>'
+                f'<button class="btn wide once" name="then" value="send">{e(t("Sign and send ({net})", net=self.app.network))}</button>'
+                f'<button class="btn sec wide once" name="then" value="keep">{e(t("Only sign: I will send it later, or from my own node"))}</button></form>'
                 f'<form method="post" action="/send/{i}">{self._csrf()}{hidden(rate)}'
                 f'<button class="btn sec wide" name="action" value="edit">{e(t("Edit again"))}</button></form>')
         self._page(t('Check'), body)
@@ -1261,8 +1276,11 @@ class Handler(BaseHTTPRequestHandler):
                 rows += (f'<div class="item"><span class="ic {"out" if mine else "bad"}">↑</span>'
                          f'<span class="t">{e(t("Output" if mine else "Unknown output"))} {short(c["spent_by"])}</span>'
                          f'<span class="amt r">−{amount_n(c["value"])}</span><span class="d">{short_when(c.get("spent_time"))} {e(where)}</span></div>')
+        if done == 'wait':                  # after the page that waited for a signing: say how it ended
+            done = 'signed' if v.get('unsent') else 'broadcast' if v['record'] else 'nothing'
         msg = {'signed': t('Spend signed. You can send it now.'),
-               'broadcast': t('Spend sent: it is in the mempool now.')}.get(done)
+               'broadcast': t('Spend sent: it is in the mempool now.'),
+               'nothing': t('Nothing was signed. Check the spend and sign it again.')}.get(done)
         moves = (self._empty(t('The chain could not be read now, so the movements are not shown.')) if v.get('unread')
                  else rows or self._empty(t('No movements')))
         body = (f'<h1>Vault {i}{status(v["status"])}</h1>' + (f'<p class="note ok">{e(msg)}</p>' if msg else '') +
